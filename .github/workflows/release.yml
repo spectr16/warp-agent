@@ -63,6 +63,10 @@ jobs:
           else
             USE_DOCKER=1 OUT="$PWD/out" sh build-apk.sh
           fi
+          sed -e "s#@REPO@#$GITHUB_REPOSITORY#g" \
+              -e "s#@VERSION@#${{ steps.ver.outputs.version }}#g" \
+              install.sh > out/install.sh
+          chmod 755 out/install.sh
           sudo chown -R "$(id -u):$(id -g)" out
           ls -la out/
 

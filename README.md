@@ -26,9 +26,21 @@
 
 ---
 
-## Сборка и установка
+## Установка и сборка
 
-### Вариант 1. Сборка `.apk` (OpenWrt 25.12+)
+### Вариант 1. Установка одной командой с GitHub Releases (OpenWrt 25.12+)
+
+```sh
+wget -qO- https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+```
+
+Без веб-интерфейса LuCI (только CLI + демон):
+
+```sh
+wget -qO- https://github.com/<owner>/<repo>/releases/latest/download/install.sh | NO_LUCI=1 sh
+```
+
+### Вариант 2. Локальная сборка `.apk`
 
 На Linux-машине с `apk-tools 3` (`apk3`) или Docker:
 
@@ -44,20 +56,6 @@ sh build-apk.sh
 
 ```sh
 apk add --allow-untrusted warp-agent-1.1.1-r1.apk luci-app-warp-agent-1.1.1-r1.apk
-```
-
-### Вариант 2. Прямая установка из архива на роутер
-
-```sh
-unzip -o warp-agent.zip -d /tmp
-cd /tmp/warp-agent
-sh install.sh
-```
-
-Для установки без веб-интерфейса LuCI:
-
-```sh
-NO_LUCI=1 sh install.sh
 ```
 
 После первой установки или обновления перелогиньтесь в LuCI (или выполните `/etc/init.d/rpcd restart`), чтобы подхватились права ACL.
@@ -221,11 +219,7 @@ ubus call warp-agent reload
 ## Удаление
 
 ```sh
-# Через apk:
 apk del luci-app-warp-agent warp-agent
-
-# Или после install.sh:
-sh /tmp/warp-agent/uninstall.sh
 ```
 
 Конфиг `/etc/config/warp-agent` и регистрации в `/etc/warp-agent/` при удалении сохраняются.

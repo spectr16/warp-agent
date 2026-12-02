@@ -17,7 +17,7 @@ jobs:
       - name: Check shell scripts syntax
         run: |
           fail=0
-          for f in build-apk.sh install.sh uninstall.sh                    packages/*/scripts/*                    packages/warp-agent/root/etc/init.d/*                    packages/warp-agent/root/usr/libexec/warp-agent/*; do
+          for f in build-apk.sh install.sh                    packages/*/scripts/*                    packages/warp-agent/root/etc/init.d/*                    packages/warp-agent/root/usr/libexec/warp-agent/*; do
             [ -f "$f" ] || continue
             sh -n "$f" || { echo "::error file=$f::shell syntax error"; fail=1; }
           done

@@ -1,46 +1,74 @@
 #!/bin/sh
-# Direct installer for WARP Agent on OpenWrt (copies files from extracted archive)
-set -e
+# WARP Agent installer for OpenWrt 25.12+ (apk)
+# One-liner from GitHub Releases:
+#   wget -qO- https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+# Optional env vars:
+#   WARP_AGENT_REPO  GitHub repo in owner/name format (filled automatically in releases)
+#   NO_LUCI=1        install only warp-agent without LuCI web interface
+set -eu
 
-[ "$(id -u)" = 0 ] || { echo "Run as root" >&2; exit 1; }
-[ -f /etc/openwrt_release ] || { echo "This is not OpenWrt" >&2; exit 1; }
+REPO=${WARP_AGENT_REPO:-@REPO@}
+VER=${WARP_AGENT_VERSION:-@VERSION@}
 
-DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-[ -d "$DIR/packages/warp-agent/root" ] || { echo "Run install.sh from the extracted warp-agent directory" >&2; exit 1; }
+say() { echo "warp-agent: $*"; }
+die() { echo "warp-agent: $*" >&2; exit 1; }
 
-echo "Checking dependencies..."
-MISSING=""
-for cmd in ucode curl openssl ip; do
-	command -v "$cmd" >/dev/null 2>&1 || MISSING="$MISSING $cmd"
+[ "$(id -u)" = 0 ] || die "run as root"
+[ -f /etc/openwrt_release ] || die "this is not OpenWrt"
+command -v apk >/dev/null 2>&1 || die "needs OpenWrt 25.12+ with apk"
+
+case "$REPO" in @*|''|*/*/*) die "repository not set: run with WARP_AGENT_REPO=owner/repo";; */*) ;; *) die "invalid REPO '$REPO' (expected owner/repo)";; esac
+
+fetch() {
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL "$1" -o "$2"
+	else
+		wget -qO "$2" "$1"
+	fi
+}
+
+TMP=$(mktemp -d /tmp/warp-agent-install.XXXXXX)
+trap 'rm -rf "$TMP"' EXIT
+
+URLS=""
+case "$VER" in
+	@*|'')
+		say "checking latest release of $REPO..."
+		fetch "https://api.github.com/repos/$REPO/releases/latest" "$TMP/release.json" 			|| die "cannot fetch release info from GitHub API"
+		URLS=$(grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\.apk"' "$TMP/release.json" 			| sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*//')
+		;;
+	*)
+		BASE="https://github.com/$REPO/releases/latest/download"
+		URLS="$BASE/warp-agent-$VER.apk
+$BASE/luci-app-warp-agent-$VER.apk"
+		;;
+esac
+
+[ -n "$URLS" ] || die "no .apk assets found in the latest release of $REPO"
+
+PKGS=""
+for u in $URLS; do
+	fn=$(basename "$u")
+	case "$fn" in
+		luc*-app-warp-agent-*.apk)
+			[ "${NO_LUCI:-0}" = "1" ] && continue
+			;;
+		warp-agent-*.apk)
+			;;
+		*)
+			continue
+			;;
+	esac
+	say "downloading $fn..."
+	fetch "$u" "$TMP/$fn" || die "failed to download $u"
+	PKGS="$PKGS $TMP/$fn"
 done
-if ! command -v wg >/dev/null 2>&1 && ! command -v awg >/dev/null 2>&1; then
-	MISSING="$MISSING wireguard-tools(or amneziawg-tools)"
-fi
-if [ -n "$MISSING" ]; then
-	echo "Warning: missing commands:$MISSING" >&2
-	echo "Install required packages: curl openssl-util ucode ucode-mod-ubus ucode-mod-uloop ucode-mod-uci ucode-mod-fs ip-full wireguard-tools (or amneziawg-tools + kmod-amneziawg)" >&2
-fi
 
-echo "Installing warp-agent backend..."
-# Preserve existing UCI config if present
-if [ -f /etc/config/warp-agent ]; then
-	cp /etc/config/warp-agent /tmp/warp-agent.cfg.bak
-fi
-cp -a "$DIR/packages/warp-agent/root/." /
-if [ -f /tmp/warp-agent.cfg.bak ]; then
-	mv /tmp/warp-agent.cfg.bak /etc/config/warp-agent
-fi
+[ -n "$PKGS" ] || die "nothing to install"
 
-if [ "${NO_LUCI:-0}" != "1" ]; then
-	echo "Installing luci-app-warp-agent..."
-	cp -a "$DIR/packages/luci-app-warp-agent/root/." /
-	rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null || true
-	killall -HUP rpcd 2>/dev/null || true
-fi
+say "installing packages..."
+# shellcheck disable=SC2086
+apk add --allow-untrusted $PKGS
 
-chmod 755 /etc/init.d/warp-agent /usr/sbin/warp-agent /usr/sbin/warp-agentd /usr/libexec/warp-agent/warp-i1
-
-/etc/init.d/warp-agent enable
-/etc/init.d/warp-agent restart
-
-echo "Done! Open LuCI -> Services -> WARP Agent (re-login to LuCI if menu does not appear immediately)."
+say "done: $(apk list -I warp-agent 2>/dev/null | cut -d' ' -f1)"
+[ "${NO_LUCI:-0}" = "1" ] || say "open LuCI -> Services -> WARP Agent (re-login if menu does not appear)"
