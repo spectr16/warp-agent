@@ -47,7 +47,7 @@ APK_BIN=""
 if [ "${USE_DOCKER:-0}" != "1" ]; then
 	for cand in "${APK:-}" apk3 apk; do
 		[ -n "$cand" ] || continue
-		if command -v "$cand" >/dev/null 2>&1 && "$cand" --version 2>/dev/null | grep -q '^apk-tools 3' && "$cand" mkpkg --help >/dev/null 2>&1; then
+		if command -v "$cand" >/dev/null 2>&1 && "$cand" --version 2>/dev/null | grep -q '^apk-tools 3'; then
 			APK_BIN=$(command -v "$cand")
 			break
 		fi
