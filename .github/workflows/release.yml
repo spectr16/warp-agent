@@ -53,8 +53,7 @@ jobs:
           if [ -n "$APK_SIGNING_KEY" ]; then
             mkdir -p "$RUNNER_TEMP/key"
             chmod 700 "$RUNNER_TEMP/key"
-            ( umask 077; printf '%s
-' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key/warp-agent.key" )
+            ( umask 077; printf '%s\n' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key/warp-agent.key" )
             openssl ec -in "$RUNNER_TEMP/key/warp-agent.key" -pubout -out "$RUNNER_TEMP/key/warp-agent.pem" 2>/dev/null
             USE_DOCKER=1 KEY="$RUNNER_TEMP/key/warp-agent.key" OUT="$PWD/out" sh build-apk.sh
             cp "$RUNNER_TEMP/key/warp-agent.pem" out/warp-agent.pem
