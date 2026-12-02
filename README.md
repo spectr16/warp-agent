@@ -31,46 +31,25 @@
 ### Вариант 1. Установка одной командой с GitHub Releases (OpenWrt 25.12+)
 
 ```sh
-wget -qO- https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+wget -qO- https://github.com/spectr16/warp-agent/releases/latest/download/install.sh | sh
 ```
 
 Без веб-интерфейса LuCI (только CLI + демон):
 
 ```sh
-wget -qO- https://github.com/<owner>/<repo>/releases/latest/download/install.sh | NO_LUCI=1 sh
+wget -qO- https://github.com/spectr16/warp-agent/releases/latest/download/install.sh | NO_LUCI=1 sh
 ```
-
-### Вариант 2. Локальная сборка `.apk`
-
-На Linux-машине с `apk-tools 3` (`apk3`) или Docker:
-
-```sh
-sh build-apk.sh
-```
-
-Собранные пакеты появятся в `out/`:
-* `warp-agent-1.1.1-r1.apk`
-* `luci-app-warp-agent-1.1.1-r1.apk`
 
 Установка на роутере:
+
+Скачайте .apk с релиза на роутер и установите командой
 
 ```sh
 apk add --allow-untrusted warp-agent-1.1.1-r1.apk luci-app-warp-agent-1.1.1-r1.apk
 ```
 
-После первой установки или обновления перелогиньтесь в LuCI (или выполните `/etc/init.d/rpcd restart`), чтобы подхватились права ACL.
+После первой установки или обновления перелогиньтесь в LuCI.
 
----
-
-## GitHub Actions (CI и автосборка релизов)
-
-* **`.github/workflows/ci.yml`** — запускается на каждый `push` в `main`/`master` и на Pull Request: проверяет синтаксис shell-скриптов, JSON и LuCI JS, собирает тестовые `.apk` в `alpine:edge` и сохраняет их как артефакт.
-* **`.github/workflows/release.yml`** — запускается при пуше тега `v*` (например, `git tag v1.2.0 && git push origin v1.2.0`) или вручную через **Actions → Release → Run workflow**:
-  * подставляет версию из тега в `packages/*/control` и `core.uc`;
-  * собирает `.apk` и публикует их в **GitHub Releases**;
-  * *(опционально)* если в секретах репозитория задать `APK_SIGNING_KEY` (приватный ECDSA P-256 ключ в PEM), дополнительно генерирует подписанный индекс `packages.adb` и публичный ключ `warp-agent.pem`.
-
----
 
 ## Использование в LuCI
 
