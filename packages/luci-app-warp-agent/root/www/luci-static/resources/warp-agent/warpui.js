@@ -142,7 +142,7 @@ return baseclass.extend({
 			});
 		};
 		ui.showModal(_('Address pool of «%s»').format(x.label || x.name), [ body, status,
-			E('div', { 'class': 'right' }, [ bScan, ' ', E('button', { 'class': 'btn', 'click': function() { closed = true; ui.hideModal(); if (onClose) onClose(); } }, _('Close')) ]) ]);
+			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': function() { closed = true; ui.hideModal(); if (onClose) onClose(); } }, _('Close')), ' ', bScan ]) ]);
 		load().then(function(p) { if (p && (p.running || p.queued)) return watch(); });
 	},
 
@@ -213,7 +213,12 @@ return baseclass.extend({
 			l.forEach(function(c) { if (!re.test(c)) throw new Error(_('%s: «%s» is not a code of %d letters').format(what, c, n)); });
 			return l;
 		};
-		const setl = function(o, l) { if (l.length) uci.set('warp-agent', x.name, o, l); else uci.unset('warp-agent', x.name, o); };
+		const setl = function(o, l) {
+			const cur = list(g(o));
+			if (cur.length == l.length && cur.every(function(v, i) { return v == l[i]; })) return;
+			if (l.length) uci.set('warp-agent', x.name, o, l);
+			else uci.unset('warp-agent', x.name, o);
+		};
 		const setn = function(o, el, lo, hi, mul, what) {
 			const v = el.value.trim();
 			if (v === '') return uci.unset('warp-agent', x.name, o);

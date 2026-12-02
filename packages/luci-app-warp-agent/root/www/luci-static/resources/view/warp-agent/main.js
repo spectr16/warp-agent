@@ -85,8 +85,8 @@ return view.extend({
 			sysPre,
 			verbWrap,
 			E('div', { 'class': 'right' }, [
-				bRef, ' ',
-				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Close'))
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Close')), ' ',
+				bRef
 			])
 		]);
 		loadLogs();
@@ -100,7 +100,14 @@ return view.extend({
 			try { wf.save(); } catch (e) { err.replaceChildren(e.message); return; }
 			busy(bSave, true);
 			return uci.save()
-				.then(function() { return uci.apply(); })
+				.then(function() { return uci.changes(); })
+				.then(function(ch) {
+					if (ch && Object.keys(ch).length)
+						return uci.apply().catch(function(e) {
+							if (!/code 5\b/i.test(String((e && e.message) || e))) throw e;
+						});
+				})
+				.then(function() { if (ui.changes && ui.changes.init) ui.changes.init(); })
 				.then(function() { return wf.after(); })
 				.then(function() { return L.resolveDefault(callReload(), {}); })
 				.then(function() { ui.hideModal(); if (onSaved) onSaved(); })
@@ -111,8 +118,8 @@ return view.extend({
 			E('div', {}, wf.nodes),
 			err,
 			E('div', { 'class': 'right' }, [
-				bSave, ' ',
-				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel'))
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+				bSave
 			])
 		]);
 	},
