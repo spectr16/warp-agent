@@ -1,0 +1,316 @@
+#!/usr/bin/ucode
+// WARP Agent daemon: Cloudflare colo monitoring, stall detection, I1 auto-rotation, ubus API for LuCI.
+'use strict';
+
+import * as uloop from 'uloop';
+import * as ubus from 'ubus';
+import * as fs from 'fs';
+import { cursor } from 'uci';
+import * as core from 'warpagent.core';
+import * as warppick from 'warpagent.warppick';
+import * as warppool from 'warpagent.warppool';
+
+const t0 = time();
+let job_busy = false;
+let warp_busy = null;
+let warp_proc = null;
+let warp_timer = null;
+const warp_last = {}, warp_queue = {}, warp_back = {}, warp_outages = {};
+const net_prev = {}, net_stalls = {};
+
+const I1_ORDER = [ 'quic', 'dns', 'stun' ];
+
+uloop.init();
+const conn = ubus.connect();
+if (!conn) {
+	core.log('cannot connect to ubus');
+	exit(1);
+}
+
+// Clean up leftover scanner interfaces / rules / lock from a previous crash or kill
+try { warppick.cleanup_orphans(); } catch (e) { core.log('cleanup: ' + e); }
+
+function warp_colo(name) {
+	const f = split(trim(fs.readfile(sprintf('%s/warp-%s.colo', core.RUN, name)) ?? ''), ' ');
+	return [ length(f[0]) ? f[0] : null, f[1] ?? null ];
+}
+
+function tunnel_status() {
+	const c = cursor();
+	const tunnels = core.list_tunnels();
+	const out = [];
+	for (let t in tunnels) {
+		const live = warppick.live_of(t.name);
+		const cc = warp_colo(t.name);
+		const hs = (t.up && live) ? warppick.handshake(live, t.device) : 0;
+		push(out, {
+			name: t.name,
+			iface: t.iface,
+			device: t.device,
+			label: t.label,
+			enabled: t.enabled,
+			proto: t.proto,
+			awg: t.awg,
+			added: t.added,
+			up: t.up,
+			endpoint: live ? sprintf('%s:%d', live.host, live.port) : null,
+			address: live?.addr ?? null,
+			colo: cc[0],
+			country: cc[1],
+			handshake: hs,
+			checking: warp_busy == t.name,
+			queued: !!warp_queue[t.name],
+		});
+	}
+	const zones = [];
+	c.foreach('firewall', 'zone', function(z) {
+		if (z.name && index(zones, z.name) < 0) push(zones, z.name);
+	});
+	return {
+		version: core.VERSION,
+		awg_installed: !!fs.access('/usr/bin/awg'),
+		wg_installed: !!fs.access('/usr/bin/wg'),
+		verbose: c.get('warp-agent', 'main', 'log_level') == 'verbose',
+		busy: warp_busy,
+		zones: zones,
+		default_zone: core.lan_zones()[0] ?? 'lan',
+		unmanaged: core.unmanaged_interfaces(),
+		via_ifaces: core.via_interfaces(),
+		tunnels: out,
+	};
+}
+
+function cli_job(req, argv) {
+	if (job_busy) return { error: 'another action is running, try again in a moment' };
+	for (let a in argv) if (type(a) != 'string' || !length(a)) return { error: 'missing argument' };
+	job_busy = true;
+	req.defer();
+	fs.mkdir(core.RUN);
+	const out = core.RUN + '/job.out';
+	const cmd = '/usr/sbin/warp-agent ' + join(' ', map(argv, (a) => core.shq(a))) + ' > ' + out + ' 2>&1';
+	uloop.process('/bin/sh', [ '-c', cmd ], {}, function(code) {
+		job_busy = false;
+		const text = fs.readfile(out) ?? '';
+		let res;
+		try { res = json(text); } catch (e) { res = { output: trim(text) }; }
+		if (type(res) != 'object') res = { output: trim(text) };
+		res.code = code;
+		if (code != 0 && !res.error) res.error = trim(text) || ('exit code ' + code);
+		req.reply(res);
+	});
+}
+
+function check_stall(t) {
+	const st = core.dev_stats(t.device);
+	if (!st) return false;
+	const prev = net_prev[t.name];
+	net_prev[t.name] = st;
+	if (!prev) return false;
+	// TX grew significantly while RX stayed completely flat -> possible DPI blackhole
+	if (st.tx - prev.tx > 512 && st.rx == prev.rx) {
+		net_stalls[t.name] = (net_stalls[t.name] ?? 0) + 1;
+	}
+	else {
+		net_stalls[t.name] = 0;
+	}
+	return net_stalls[t.name] >= 2;
+}
+
+function rotate_i1(t) {
+	const c = cursor();
+	const cur = c.get('warp-agent', t.name, 'warp_i1_mask') ?? 'quic';
+	const idx = index(I1_ORDER, cur);
+	const next = I1_ORDER[(idx >= 0 ? idx + 1 : 0) % length(I1_ORDER)];
+	core.log(sprintf('WARP %s: consecutive outages, rotating AmneziaWG I1 profile %s -> %s', t.name, cur, next));
+	const r = core.run(sprintf('/usr/sbin/warp-agent proto %s awg %s', core.shq(t.name), core.shq(next)));
+	if (r.code != 0) core.log(sprintf('WARP %s: I1 rotation failed: %s', t.name, trim(r.out)));
+}
+
+const W = {};
+function clear_watch() {
+	if (warp_timer) { warp_timer.cancel(); warp_timer = null; }
+	warp_proc = null;
+}
+
+function warp_done(t, code) {
+	clear_watch();
+	warp_busy = null;
+	let r = null;
+	try { r = json(fs.readfile(sprintf('%s/warp-pick-%s.json', core.RUN, t.name))); } catch (x) { }
+	core.vlog('warp', sprintf('%s: check -> %s', t.name, r ? sprintf('%J', { ...r, results: null }) : 'no answer, code ' + code));
+	const good = r && !r.error && !r.note && !r.outage && r.colo;
+	warp_back[t.name] = good ? 0 : min(max(120, (warp_back[t.name] ?? 60) * 2), 3600);
+	if (r?.moved)
+		core.log(sprintf('WARP %s moved to %s (colo %s, was %s)', t.name, r.endpoint, r.colo, r.from ?? '?'));
+	else if (r?.note)
+		core.log(sprintf('WARP %s: %s', t.name, r.note));
+	if (r?.scan_ran)
+		core.log(sprintf('WARP %s: pool scan, %d tried, %d added, %d dropped, %d in pool', t.name, r.scanned, r.added ?? 0, r.dropped ?? 0, r.pool ?? 0));
+	if (r?.outage) {
+		core.log(sprintf('WARP %s: no address answered - WARP seems unreachable, pool kept', t.name));
+		warp_outages[t.name] = (warp_outages[t.name] ?? 0) + 1;
+		const auto_i1 = cursor().get('warp-agent', t.name, 'warp_auto_i1') == '1';
+		if (auto_i1 && t.awg && warp_outages[t.name] >= 2) {
+			warp_outages[t.name] = 0;
+			rotate_i1(t);
+		}
+	}
+	else if (good) {
+		warp_outages[t.name] = 0;
+		net_stalls[t.name] = 0;
+	}
+	W.check();
+}
+
+function warp_check() {
+	if (warp_busy) return;
+	const c = cursor();
+	for (let t in core.list_tunnels()) {
+		if (!t.enabled || !t.up) continue;
+		const stalled = check_stall(t);
+		let args = null;
+		if (warp_queue[t.name]) {
+			args = warp_queue[t.name];
+			delete warp_queue[t.name];
+		}
+		else {
+			const every = int(c.get('warp-agent', t.name, 'warp_check') ?? c.get('warp-agent', 'main', 'warp_check') ?? 900);
+			if (every <= 0 || time() - t0 < 60) continue;
+			const last = warp_last[t.name] ?? 0;
+			const wait = min(max(60, warp_back[t.name] ?? 0), every);
+			const live = warppick.live_of(t.name);
+			const hs = live ? warppick.handshake(live, t.device) : 0;
+			const stale_hs = (hs > 0 && time() - hs > 180);
+			const due = (time() - last >= every) || ((stale_hs || stalled) && time() - last >= wait);
+			if (!due) continue;
+			if (stalled) core.log(sprintf('WARP %s: TX active with zero RX, triggering check', t.name));
+			args = [];
+		}
+		const s = warppool.settings(t.name);
+		const limit_ms = ((s?.budget ?? 150) + 60) * 1000;
+		warp_busy = t.name;
+		warp_last[t.name] = time();
+		const cmd = 'exec /usr/sbin/warp-agent pick ' + join(' ', map([ t.name, '--now', ...args ], (a) => core.shq(a))) + ' >/dev/null 2>&1';
+		warp_proc = uloop.process('/bin/sh', [ '-c', cmd ], {}, (code) => warp_done(t, code));
+		// Guard against hung child process
+		warp_timer = uloop.timer(limit_ms, function() {
+			core.log(sprintf('WARP %s: check timed out after %ds, killing hung process', t.name, int(limit_ms / 1000)));
+			const p = warp_proc;
+			clear_watch();
+			if (p) try { p.delete(); } catch (e) { }
+			try { warppick.cleanup_orphans(); } catch (e) { }
+			warp_busy = null;
+			W.check();
+		});
+		return;
+	}
+}
+W.check = warp_check;
+
+function warp_ask(req, args) {
+	const n = req.args.name;
+	if (!core.valid_name(n)) return { error: 'invalid tunnel name' };
+	if (cursor().get('warp-agent', n) != 'tunnel') return { error: 'no WARP tunnel ' + n };
+	warp_queue[n] = args;
+	warp_check();
+	return { queued: true, running: warp_busy };
+}
+
+function read_logs() {
+	const sys = trim(core.run('logread -e warp-agent | tail -n 80').out);
+	const verb = fs.access(core.VLOG) ? trim(core.run('tail -n 80 ' + core.shq(core.VLOG)).out) : '';
+	return {
+		syslog: sys,
+		verbose_log: verb,
+		verbose: cursor().get('warp-agent', 'main', 'log_level') == 'verbose',
+	};
+}
+
+function set_log_level(verbose) {
+	const c = cursor();
+	c.set('warp-agent', 'main', 'log_level', verbose ? 'verbose' : 'normal');
+	c.commit('warp-agent');
+	return { verbose: !!verbose };
+}
+
+const S = { ubus_rpc_session: '' };
+
+conn.publish('warp-agent', {
+	status: { call: () => tunnel_status(), args: { ...S } },
+	reload: { call: () => { warp_check(); return { ok: true }; }, args: { ...S } },
+	logs:   { call: () => read_logs(), args: { ...S } },
+	log_level: {
+		call: (req) => set_log_level(!!req.args.verbose),
+		args: { ...S, verbose: false }
+	},
+	pool: {
+		call: (req) => {
+			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
+			const r = warppick.state(req.args.name);
+			r.running = warp_busy;
+			r.queued = !!warp_queue[req.args.name];
+			return r;
+		},
+		args: { ...S, name: '' }
+	},
+	register: {
+		call: (req) => {
+			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
+			const argv = [ 'register', req.args.name ];
+			if (req.args.awg) push(argv, 'awg=1');
+			if (req.args.ipv6) push(argv, 'ipv6=1');
+			if (length(req.args.mask ?? '')) push(argv, 'mask=' + req.args.mask);
+			if (length(req.args.colo ?? '')) push(argv, 'colo=' + req.args.colo);
+			if (length(req.args.zone ?? '')) push(argv, 'zone=' + req.args.zone);
+			if (length(req.args.via ?? '')) {
+				if (!core.valid_dev(req.args.via)) return { error: 'invalid via interface' };
+				push(argv, 'via=' + req.args.via);
+			}
+			return cli_job(req, argv);
+		},
+		args: { ...S, name: '', awg: false, mask: '', colo: '', zone: '', via: '', ipv6: false }
+	},
+	add: {
+		call: (req) => {
+			if (!core.valid_name(req.args.name)) return { error: 'invalid interface name' };
+			const argv = [ 'add', req.args.name ];
+			if (length(req.args.colo ?? '')) push(argv, 'colo=' + req.args.colo);
+			return cli_job(req, argv);
+		},
+		args: { ...S, name: '', colo: '' }
+	},
+	detach: {
+		call: (req) => {
+			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
+			return cli_job(req, [ 'detach', req.args.name ]);
+		},
+		args: { ...S, name: '' }
+	},
+	unregister: {
+		call: (req) => {
+			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
+			return cli_job(req, [ 'unregister', req.args.name ]);
+		},
+		args: { ...S, name: '' }
+	},
+	proto: {
+		call: (req) => {
+			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
+			return cli_job(req, [ 'proto', req.args.name, req.args.awg ? 'awg' : 'wg', ...(length(req.args.mask ?? '') ? [ req.args.mask ] : []) ]);
+		},
+		args: { ...S, name: '', awg: false, mask: '' }
+	},
+	scan:  { call: (req) => warp_ask(req, [ '--scan' ]), args: { ...S, name: '' } },
+	check: { call: (req) => warp_ask(req, []), args: { ...S, name: '' } },
+	use:   { call: (req) => warppool.parse_key(req.args.endpoint) ? warp_ask(req, [ 'use=' + req.args.endpoint ]) : { error: 'not an address' }, args: { ...S, name: '', endpoint: '' } },
+	drop:  { call: (req) => warppool.parse_key(req.args.endpoint) ? warp_ask(req, [ 'drop=' + req.args.endpoint ]) : { error: 'not an address' }, args: { ...S, name: '', endpoint: '' } },
+});
+
+let tick;
+tick = uloop.timer(15000, function() {
+	warp_check();
+	tick.set(15000);
+});
+
+core.log('started v' + core.VERSION);
+uloop.run();

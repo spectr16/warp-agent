@@ -1,0 +1,18 @@
+{
+	"admin/services/warp-agent": {
+		"title": "WARP Agent",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "warp-agent/main"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-warp-agent"
+			],
+			"uci": {
+				"warp-agent": true
+			}
+		}
+	}
+}

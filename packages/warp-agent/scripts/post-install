@@ -1,0 +1,6 @@
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+chmod 755 /etc/init.d/warp-agent /usr/sbin/warp-agent /usr/sbin/warp-agentd /usr/libexec/warp-agent/warp-i1 2>/dev/null || true
+/etc/init.d/warp-agent enable
+/etc/init.d/warp-agent start
+exit 0

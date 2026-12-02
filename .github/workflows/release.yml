@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without leading v (e.g. 1.1.1 or 1.1.1-r1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            raw="${{ inputs.version }}"
+            tag="v${raw#v}"
+          else
+            raw="${GITHUB_REF_NAME#v}"
+            tag="${GITHUB_REF_NAME}"
+          fi
+          v="${raw#v}"
+          case "$v" in *-r[0-9]*) ;; *) v="$v-r1";; esac
+          echo "$v" | grep -Eq '^[0-9]+(\.[0-9]+)*-r[0-9]+$' || {
+            echo "::error::Invalid version '$v' (expected x.y.z or x.y.z-rN)"
+            exit 1
+          }
+          base_ver="${v%-r*}"
+          sed -i "s/^version=.*/version=$v/" packages/warp-agent/control packages/luci-app-warp-agent/control
+          sed -i "s/^export const VERSION = .*/export const VERSION = '$base_ver';/" packages/warp-agent/root/usr/share/ucode/warpagent/core.uc
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Build .apk packages
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          if [ -n "$APK_SIGNING_KEY" ]; then
+            mkdir -p "$RUNNER_TEMP/key"
+            chmod 700 "$RUNNER_TEMP/key"
+            ( umask 077; printf '%s
+' "$APK_SIGNING_KEY" > "$RUNNER_TEMP/key/warp-agent.key" )
+            openssl ec -in "$RUNNER_TEMP/key/warp-agent.key" -pubout -out "$RUNNER_TEMP/key/warp-agent.pem" 2>/dev/null
+            USE_DOCKER=1 KEY="$RUNNER_TEMP/key/warp-agent.key" OUT="$PWD/out" sh build-apk.sh
+            cp "$RUNNER_TEMP/key/warp-agent.pem" out/warp-agent.pem
+            chmod 644 out/warp-agent.pem
+            rm -rf "$RUNNER_TEMP/key"
+          else
+            USE_DOCKER=1 OUT="$PWD/out" sh build-apk.sh
+          fi
+          sudo chown -R "$(id -u):$(id -g)" out
+          ls -la out/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          VER="${{ steps.ver.outputs.version }}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" out/*               --repo "$GITHUB_REPOSITORY"               --title "WARP Agent $VER"               --generate-notes
+          fi

@@ -1,0 +1,7 @@
+out/
+feed/
+*.apk
+*.adb
+*.key
+*.pem
+.DS_Store

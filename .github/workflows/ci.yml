@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check shell scripts syntax
+        run: |
+          fail=0
+          for f in build-apk.sh install.sh uninstall.sh                    packages/*/scripts/*                    packages/warp-agent/root/etc/init.d/*                    packages/warp-agent/root/usr/libexec/warp-agent/*; do
+            [ -f "$f" ] || continue
+            sh -n "$f" || { echo "::error file=$f::shell syntax error"; fail=1; }
+          done
+          exit $fail
+
+      - name: Check JSON files
+        run: |
+          fail=0
+          for f in $(find packages -name '*.json'); do
+            python3 -m json.tool "$f" >/dev/null || { echo "::error file=$f::invalid JSON"; fail=1; }
+          done
+          exit $fail
+
+      - name: Check LuCI JavaScript syntax
+        run: |
+          fail=0
+          for f in $(find packages/luci-app-warp-agent/root/www -name '*.js'); do
+            node --check "$f" || { echo "::error file=$f::JavaScript syntax error"; fail=1; }
+          done
+          exit $fail
+
+      - name: Build test .apk packages
+        run: |
+          USE_DOCKER=1 sh build-apk.sh
+          ls -la out/
+
+      - name: Upload test packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: warp-agent-apk-ci
+          path: out/*.apk

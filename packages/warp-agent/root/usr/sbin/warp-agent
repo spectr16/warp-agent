@@ -1,0 +1,74 @@
+#!/usr/bin/ucode
+// WARP Agent CLI: register, add, detach, unregister, proto, pick, pool, status.
+'use strict';
+
+import * as fs from 'fs';
+import * as core from 'warpagent.core';
+import * as warp from 'warpagent.warp';
+import * as warppick from 'warpagent.warppick';
+
+function out_json(r) {
+	printf('%.J\n', r);
+	exit(r?.error ? 1 : 0);
+}
+
+const cmd = ARGV[0];
+switch (cmd) {
+case 'register': {
+	const o = { name: ARGV[1] };
+	for (let i = 2; i < length(ARGV); i++) {
+		const m = match(ARGV[i], /^([a-z0-9_]+)=(.+)$/);
+		if (m) o[m[1]] = m[2];
+	}
+	const r = warp.register({
+		name: o.name, api: o.api, peer_key: o.peer,
+		port: o.port ? int(o.port) : null,
+		awg: o.awg == '1', mask: o.mask, via: o.via,
+		colo: o.colo, zone: o.zone, ipv6: o.ipv6 == '1'
+	});
+	out_json(r);
+}
+case 'add': {
+	let colo = null;
+	for (let i = 2; i < length(ARGV); i++) {
+		if (index(ARGV[i], 'colo=') == 0) colo = substr(ARGV[i], 5);
+	}
+	out_json(warp.add(ARGV[1], colo));
+}
+case 'detach': {
+	out_json(warp.detach(ARGV[1]));
+}
+case 'unregister': {
+	out_json(warp.unregister(ARGV[1]));
+}
+case 'proto': {
+	const r = (ARGV[2] == 'wg' || ARGV[2] == 'awg')
+		? warp.set_proto(ARGV[1], ARGV[2] == 'awg', ARGV[3])
+		: { error: 'usage: warp-agent proto <name> wg|awg [quic|dns|stun]' };
+	out_json(r);
+}
+case 'pick': {
+	if (!core.valid_name(ARGV[1])) out_json({ error: 'invalid tunnel name' });
+	const o = { wait: 30 };
+	for (let i = 2; i < length(ARGV); i++) {
+		if (ARGV[i] == '--force') o.force = true;
+		else if (ARGV[i] == '--scan') o.scan = true;
+		else if (ARGV[i] == '--now') o.wait = 0;
+		else if (index(ARGV[i], 'use=') == 0) o.use = substr(ARGV[i], 4);
+		else if (index(ARGV[i], 'drop=') == 0) o.drop = substr(ARGV[i], 5);
+	}
+	const r = warppick.tend(ARGV[1], o);
+	fs.mkdir(core.RUN);
+	fs.writefile(sprintf('%s/warp-pick-%s.json', core.RUN, ARGV[1]), sprintf('%J', r));
+	out_json(r);
+}
+case 'pool': {
+	out_json(warppick.state(ARGV[1]));
+}
+case 'status': {
+	out_json({ version: core.VERSION, tunnels: core.list_tunnels(), unmanaged: core.unmanaged_interfaces() });
+}
+default:
+	printf('Usage: warp-agent <register|add|detach|unregister|proto|pick|pool|status> ...\n');
+	exit(1);
+}

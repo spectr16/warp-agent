@@ -1,0 +1,5 @@
+# WARP Agent - Cloudflare WARP interface manager and node (colo) monitor
+config main 'main'
+	option enabled '1'
+	option lan_dev 'br-lan'
+	option log_level 'normal'

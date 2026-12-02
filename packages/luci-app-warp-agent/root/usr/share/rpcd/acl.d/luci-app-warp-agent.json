@@ -1,0 +1,41 @@
+{
+	"luci-app-warp-agent": {
+		"description": "Manage Cloudflare WARP interfaces and node pools",
+		"read": {
+			"ubus": {
+				"warp-agent": [
+					"status",
+					"pool",
+					"logs"
+				]
+			},
+			"uci": [
+				"warp-agent",
+				"network",
+				"firewall"
+			]
+		},
+		"write": {
+			"ubus": {
+				"warp-agent": [
+					"register",
+					"add",
+					"detach",
+					"unregister",
+					"proto",
+					"scan",
+					"check",
+					"use",
+					"drop",
+					"log_level",
+					"reload"
+				]
+			},
+			"uci": [
+				"warp-agent",
+				"network",
+				"firewall"
+			]
+		}
+	}
+}

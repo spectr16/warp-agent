@@ -1,0 +1,5 @@
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+/etc/init.d/warp-agent stop 2>/dev/null || true
+/etc/init.d/warp-agent disable 2>/dev/null || true
+exit 0
