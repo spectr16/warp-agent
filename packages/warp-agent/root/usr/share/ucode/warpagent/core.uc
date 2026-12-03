@@ -4,7 +4,7 @@
 import { cursor } from 'uci';
 import * as fs from 'fs';
 
-export const VERSION = '1.1.2';
+export const VERSION = '1.2.0';
 export const RUN = '/tmp/warp-agent';
 export const PERSIST = '/etc/warp-agent';
 export const VLOG = RUN + '/warp-agent.log';

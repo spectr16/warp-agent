@@ -132,7 +132,7 @@ return baseclass.extend({
 				(p.entries || []).length ? E('table', { 'class': 'table' }, rows)
 					: E('p', { 'class': 'wg-muted' }, _('The pool is empty: no address that passes the filters was found yet.')),
 				lastRun(p.last),
-				E('p', { 'class': 'wg-muted' }, _('When the point is wrong or the tunnel stops, WARP Agent moves to the best address of the pool. The pool is refilled through a second tunnel with the same key - the live one is not interrupted. Last scan: %s.').format(ago(p.scan))));
+				E('p', { 'class': 'wg-muted' }, _('Last scan: %s.').format(ago(p.scan))));
 			status.replaceChildren((p.running || p.queued) ? E('em', {}, p.running == x.name ? _('Checking and scanning now (up to a few minutes)…') : _('Waiting for another WARP tunnel check…')) : '');
 		};
 		const load = function() { return callPool(x.name).then(function(p) { if (!closed) draw(p); return p; }); };
@@ -177,8 +177,8 @@ return baseclass.extend({
 			E('option', { 'value': 'stun' }, 'STUN') ]);
 		if (!isAwg) mask.removeChild(mask.options[1]);
 		const autoI1 = E('input', { 'type': 'checkbox', 'checked': g('warp_auto_i1') == '1' ? '' : null });
-		const maskRow = row(_('Imitation packet (I1)'), mask, _('What the first packet looks like to the ISP. If WARP stops shaking hands, try another one.'));
-		const autoI1Row = row(_('Auto-rotate I1 on outage'), autoI1, _('After 2 consecutive outages, automatically switch I1 profile (QUIC -> DNS -> STUN).'));
+		const maskRow = row(_('I1 packet'), mask);
+		const autoI1Row = row(_('Auto-rotate I1'), autoI1, _('Switch QUIC -> DNS -> STUN after 2 outages.'));
 		const showMask = function() {
 			const on = proto.value == 'awg';
 			maskRow.style.display = on ? '' : 'none';
@@ -188,24 +188,23 @@ return baseclass.extend({
 		showMask();
 		const nodes = [
 			row(_('Label'), label),
-			row(_('Monitor enabled'), enabled, _('Periodically check the Cloudflare node and switch when it changes.')),
+			row(_('Monitor'), enabled),
 			E('h4', {}, _('Protocol')),
-			row(_('Protocol'), proto, _('AmneziaWG masks the tunnel when plain WireGuard is blocked. Key and registration stay.')),
+			row(_('Protocol'), proto),
 			maskRow,
 			autoI1Row,
-			E('h4', {}, _('Cloudflare points')),
-			E('div', { 'class': 'cbi-value-description' }, _('Points are 3-letter IATA airport codes (ARN - Stockholm, HEL - Helsinki, WAW - Warsaw), countries are 2-letter codes.')),
-			row(_('Only these points'), colo, _('Empty: any point that is not excluded.')),
-			row(_('Exclude points'), xcolo, _('DME by default. Empty: no point is excluded.')),
-			row(_('Only these countries'), cc, _('Countries of the points. Empty: any.')),
+			E('h4', {}, _('Points')),
+			row(_('Only points'), colo, _('3-letter IATA codes, empty = any.')),
+			row(_('Exclude points'), xcolo, _('Default: DME.')),
+			row(_('Only countries'), cc, _('2-letter codes, empty = any.')),
 			row(_('Exclude countries'), xcc),
-			E('h4', {}, _('Address pool')),
-			row(_('Pool size'), size, _('How many checked addresses to keep for a quick move (1-20).')),
-			row(_('Refill below'), min, _('Fewer working addresses than this: the pool is refilled at the next check.')),
-			row(_('Check every, min'), check, _('How often the point of the tunnel is checked. 0: never.')),
-			row(_('Rescan every, h'), every, _('How often the pool is rechecked and refreshed with new addresses.')),
-			row(_('Ports to try'), ports, _('UDP ports of WARP the scanner tries. Empty: the usual list.')),
-			row(_('Scan time, s'), budget, _('How long one check with a scan may take (20-900).'))
+			E('h4', {}, _('Pool')),
+			row(_('Pool size'), size, _('1-20')),
+			row(_('Refill below'), min, _('0-20')),
+			row(_('Check every, min'), check, _('0 = off')),
+			row(_('Rescan every, h'), every, _('1-168')),
+			row(_('UDP ports'), ports, _('Empty = default.')),
+			row(_('Scan time, s'), budget, _('20-900'))
 		];
 		const codes = function(el, n, what) {
 			const l = list(el.value.toUpperCase());
@@ -235,8 +234,8 @@ return baseclass.extend({
 				const a = codes(colo, 3, _('Only these points')), b = codes(xcolo, 3, _('Exclude points'));
 				const c = codes(cc, 2, _('Only these countries')), d = codes(xcc, 2, _('Exclude countries'));
 				setl('warp_colo', a);
-				if (b.length == 1 && b[0] == 'DME') uci.unset('warp-agent', x.name, 'warp_exclude_colo');
-				else uci.set('warp-agent', x.name, 'warp_exclude_colo', b.length ? b : [ 'none' ]);
+				if (b.length == 1 && b[0] == 'DME') setl('warp_exclude_colo', []);
+				else setl('warp_exclude_colo', b.length ? b : [ 'none' ]);
 				setl('warp_country', c); setl('warp_exclude_country', d);
 				setn('warp_pool', size, 1, 20, 1, _('Pool size'));
 				setn('warp_pool_min', min, 0, 20, 1, _('Refill below'));

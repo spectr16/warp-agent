@@ -87,7 +87,7 @@ function cli_job(req, argv) {
 	req.defer();
 	fs.mkdir(core.RUN);
 	const out = core.RUN + '/job.out';
-	const cmd = '/usr/sbin/warp-agent ' + join(' ', map(argv, (a) => core.shq(a))) + ' > ' + out + ' 2>&1';
+	const cmd = '/usr/libexec/warp-agent/worker ' + join(' ', map(argv, (a) => core.shq(a))) + ' > ' + out + ' 2>&1';
 	uloop.process('/bin/sh', [ '-c', cmd ], {}, function(code) {
 		job_busy = false;
 		const text = fs.readfile(out) ?? '';
@@ -122,7 +122,7 @@ function rotate_i1(t) {
 	const idx = index(I1_ORDER, cur);
 	const next = I1_ORDER[(idx >= 0 ? idx + 1 : 0) % length(I1_ORDER)];
 	core.log(sprintf('WARP %s: consecutive outages, rotating AmneziaWG I1 profile %s -> %s', t.name, cur, next));
-	const r = core.run(sprintf('/usr/sbin/warp-agent proto %s awg %s', core.shq(t.name), core.shq(next)));
+	const r = core.run(sprintf('/usr/libexec/warp-agent/worker proto %s awg %s', core.shq(t.name), core.shq(next)));
 	if (r.code != 0) core.log(sprintf('WARP %s: I1 rotation failed: %s', t.name, trim(r.out)));
 }
 
@@ -190,7 +190,7 @@ function warp_check() {
 		const limit_ms = ((s?.budget ?? 150) + 60) * 1000;
 		warp_busy = t.name;
 		warp_last[t.name] = time();
-		const cmd = 'exec /usr/sbin/warp-agent pick ' + join(' ', map([ t.name, '--now', ...args ], (a) => core.shq(a))) + ' >/dev/null 2>&1';
+		const cmd = 'exec /usr/libexec/warp-agent/worker pick ' + join(' ', map([ t.name, '--now', ...args ], (a) => core.shq(a))) + ' >/dev/null 2>&1';
 		warp_proc = uloop.process('/bin/sh', [ '-c', cmd ], {}, (code) => warp_done(t, code));
 		// Guard against hung child process
 		warp_timer = uloop.timer(limit_ms, function() {

@@ -59,10 +59,10 @@ return view.extend({
 		const loadLogs = function() {
 			return L.resolveDefault(callLogs(), {}).then(function(r) {
 				verbChk.checked = !!(r && r.verbose);
-				sysPre.textContent = (r && r.syslog) ? r.syslog : _('(no syslog entries)');
+				sysPre.textContent = (r && r.syslog) ? r.syslog : _('(empty)');
 				if (r && r.verbose_log) {
 					verbWrap.replaceChildren(
-						E('h4', {}, _('Verbose scan log (/tmp/warp-agent/warp-agent.log)')),
+						E('h4', {}, _('Verbose scan log')),
 						E('pre', { 'class': 'wg-log' }, r.verbose_log)
 					);
 				} else {
@@ -77,11 +77,10 @@ return view.extend({
 			busy(bRef, true);
 			return loadLogs().finally(function() { busy(bRef, false); });
 		} }, _('Refresh'));
-		ui.showModal(_('WARP Agent logs'), [
+		ui.showModal(_('Logs'), [
 			E('label', { 'style': 'display:flex;align-items:center;gap:.4rem;margin-bottom:.5rem' }, [
-				verbChk, _('Enable verbose scan log (auto-rotated at 256 KiB)')
+				verbChk, _('Verbose scan log')
 			]),
-			E('h4', {}, _('System log (logread -e warp-agent)')),
 			sysPre,
 			verbWrap,
 			E('div', { 'class': 'right' }, [
@@ -114,7 +113,7 @@ return view.extend({
 				.catch(function(e) { err.replaceChildren(e.message || String(e)); })
 				.finally(function() { busy(bSave, false); });
 		} }, _('Save'));
-		ui.showModal(_('Settings of «%s»').format(x.label || x.name), [
+		ui.showModal(_('Settings — %s').format(x.label || x.name), [
 			E('div', {}, wf.nodes),
 			err,
 			E('div', { 'class': 'right' }, [
@@ -122,6 +121,120 @@ return view.extend({
 				bSave
 			])
 		]);
+	},
+
+	openAddModal: function(st, onDone) {
+		const un = (st && st.unmanaged) || [];
+		const msg = E('div', {});
+		let mode = 'new';
+
+		// New WARP fields
+		const inName = E('input', { 'class': 'cbi-input-text', 'placeholder': 'warp0', 'maxlength': 12 });
+		const defZone = (st && st.default_zone) || 'lan';
+		const rawZones = (st && Array.isArray(st.zones) && st.zones.length) ? st.zones : [ 'lan', 'wan' ];
+		const zoneOpts = rawZones.map(function(z) {
+			return E('option', { 'value': z, 'selected': z == defZone ? '' : null }, z);
+		});
+		if (rawZones.indexOf('warp') < 0)
+			zoneOpts.push(E('option', { 'value': 'warp' }, _('warp (new)')));
+		zoneOpts.push(E('option', { 'value': 'none' }, _('None')));
+		const inZone = E('select', { 'class': 'cbi-input-select' }, zoneOpts);
+
+		const viaOpts = [ E('option', { 'value': '' }, _('Direct (auto)')) ];
+		((st && st.via_ifaces) || []).forEach(function(v) {
+			viaOpts.push(E('option', { 'value': v.dev }, v.label || v.dev));
+		});
+		const inVia = E('select', { 'class': 'cbi-input-select' }, viaOpts);
+		const inColo = E('input', { 'class': 'cbi-input-text', 'placeholder': 'ARN HEL' });
+		const inIpv6 = E('input', { 'type': 'checkbox' });
+		const inAwg = E('input', { 'type': 'checkbox', 'checked': st && st.awg_installed ? '' : null, 'disabled': st && st.awg_installed ? null : '' });
+		const inMask = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'quic' }, 'QUIC'),
+			E('option', { 'value': 'dns' }, 'DNS'),
+			E('option', { 'value': 'stun' }, 'STUN')
+		]);
+		const maskRow = row(_('I1 packet'), inMask);
+		const toggleMask = function() { maskRow.style.display = inAwg.checked ? '' : 'none'; };
+		inAwg.addEventListener('change', toggleMask);
+		toggleMask();
+
+		const newPane = E('div', {}, [
+			row(_('Name'), inName, _('a-z, 0-9, _ (max 12)')),
+			row(_('Firewall zone'), inZone),
+			row(_('Register via'), inVia, _('Interface for API request if blocked.')),
+			row(_('Target points'), inColo, _('IATA codes, optional.')),
+			row(_('IPv6'), inIpv6),
+			row(_('AmneziaWG'), inAwg, st && st.awg_installed ? null : _('Install kmod-amneziawg & amneziawg-tools.')),
+			maskRow
+		]);
+
+		// Existing interface fields
+		const selEx = E('select', { 'class': 'cbi-input-select' }, un.map(function(u) {
+			return E('option', { 'value': u.name }, u.name + ' (' + u.proto + ')');
+		}));
+		const exColo = E('input', { 'class': 'cbi-input-text', 'placeholder': 'ARN HEL' });
+		const exPane = E('div', { 'style': 'display:none' }, [
+			row(_('Interface'), selEx),
+			row(_('Target points'), exColo, _('IATA codes, optional.'))
+		]);
+
+		const bSubmit = E('button', { 'class': 'btn cbi-button-positive', 'click': function() {
+			msg.replaceChildren();
+			if (mode == 'new') {
+				const n = inName.value.trim();
+				if (!/^[a-z][a-z0-9_]{0,11}$/.test(n)) {
+					msg.replaceChildren(E('span', { 'class': 'wg-bad' }, _('Invalid name (a-z, 0-9, _, max 12).')));
+					return;
+				}
+				msg.replaceChildren(E('em', {}, _('Registering…')));
+				busy(bSubmit, true);
+				return callReg(n, inAwg.checked, inAwg.checked ? inMask.value : '', inColo.value.trim(), inZone.value, inVia.value, inIpv6.checked)
+					.then(function(r) {
+						if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
+						ui.hideModal();
+						if (onDone) return onDone();
+					})
+					.catch(function(e) { msg.replaceChildren(E('span', { 'class': 'wg-bad' }, e.message)); })
+					.finally(function() { busy(bSubmit, false); });
+			} else {
+				busy(bSubmit, true);
+				return callAdd(selEx.value, exColo.value.trim())
+					.then(function(r) {
+						if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
+						ui.hideModal();
+						if (onDone) return onDone();
+					})
+					.catch(function(e) { msg.replaceChildren(E('span', { 'class': 'wg-bad' }, e.message)); })
+					.finally(function() { busy(bSubmit, false); });
+			}
+		} }, _('Create'));
+
+		const content = [];
+		if (un.length) {
+			const bTabNew = E('button', { 'class': 'btn cbi-button-action' }, _('New WARP'));
+			const bTabEx  = E('button', { 'class': 'btn' }, _('Existing'));
+			const setMode = function(m) {
+				mode = m;
+				msg.replaceChildren();
+				newPane.style.display = m == 'new' ? '' : 'none';
+				exPane.style.display  = m == 'existing' ? '' : 'none';
+				bTabNew.classList.toggle('cbi-button-action', m == 'new');
+				bTabEx.classList.toggle('cbi-button-action', m == 'existing');
+				bSubmit.textContent = m == 'new' ? _('Create') : _('Add');
+			};
+			bTabNew.addEventListener('click', function() { setMode('new'); });
+			bTabEx.addEventListener('click', function() { setMode('existing'); });
+			content.push(E('div', { 'class': 'wg-tabs' }, [ bTabNew, bTabEx ]));
+		}
+		content.push(newPane);
+		if (un.length) content.push(exPane);
+		content.push(msg);
+		content.push(E('div', { 'class': 'right' }, [
+			E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+			bSubmit
+		]));
+
+		ui.showModal(_('Add WARP interface'), content);
 	},
 
 	renderCard: function(x, refresh) {
@@ -132,7 +245,7 @@ return view.extend({
 
 		const bPool = E('button', { 'class': 'btn cbi-button-action', 'click': function() {
 			warpui.poolDialog(x, refresh);
-		} }, _('Address pool'));
+		} }, _('Pool'));
 
 		const bCheck = E('button', { 'class': 'btn', 'click': function() {
 			busy(bCheck, true);
@@ -142,14 +255,14 @@ return view.extend({
 					return refresh();
 				})
 				.finally(function() { busy(bCheck, false); });
-		} }, _('Check now'));
+		} }, _('Check'));
 
 		const bEdit = E('button', { 'class': 'btn', 'click': function() {
 			self.openSettings(x, refresh);
 		} }, _('Settings'));
 
 		const bDetach = E('button', { 'class': 'btn', 'click': function() {
-			if (!confirm(_('Stop monitoring «%s»? The OpenWrt network interface will be kept.').format(x.name))) return;
+			if (!confirm(_('Stop monitoring «%s»? Interface will be kept.').format(x.name))) return;
 			busy(bDetach, true);
 			return callDetach(x.name)
 				.then(function(r) {
@@ -160,7 +273,7 @@ return view.extend({
 		} }, _('Detach'));
 
 		const bDel = E('button', { 'class': 'btn cbi-button-negative', 'click': function() {
-			if (!confirm(_('Remove WARP interface «%s» and deregister it at Cloudflare?').format(x.name))) return;
+			if (!confirm(_('Delete «%s» and deregister at Cloudflare?').format(x.name))) return;
 			busy(bDel, true);
 			return callUnreg(x.name)
 				.then(function(r) {
@@ -181,9 +294,9 @@ return view.extend({
 				E('span', { 'class': 'wg-muted' }, x.name)
 			]),
 			E('div', { 'class': 'wg-card-body' }, [
-				E('div', {}, _('Endpoint: %s').format(x.endpoint || '—') + (x.address ? ' · ' + x.address : '')),
+				E('div', {}, (x.endpoint || '—') + (x.address ? ' · ' + x.address : '')),
 				warpui.summary(x),
-				x.handshake ? E('div', { 'class': 'wg-muted' }, _('Last handshake: %s').format(warpui.ago(x.handshake))) : ''
+				x.handshake ? E('div', { 'class': 'wg-muted' }, _('Handshake: %s').format(warpui.ago(x.handshake))) : ''
 			]),
 			E('div', { 'class': 'wg-actions' }, btns)
 		]);
@@ -191,48 +304,37 @@ return view.extend({
 
 	render: function(data) {
 		const self = this;
-		const st = data[0] || {};
+		let lastState = data[0] || {};
 		const listBox = E('div', { 'class': 'wg-cards' });
-		const addSec = E('div', {});
-		const msgBox = E('div', { 'class': 'wg-result' });
 
-		const drawAdd = function(state) {
-			const un = (state && state.unmanaged) || [];
-			if (!un.length) { addSec.replaceChildren(); return; }
-			const sel = E('select', { 'class': 'cbi-input-select' }, un.map(function(u) {
-				return E('option', { 'value': u.name }, u.name + ' (' + u.proto + ')');
-			}));
-			const colo = E('input', { 'class': 'cbi-input-text', 'placeholder': 'ARN HEL' });
-			const aMsg = E('div', { 'class': 'wg-result' });
-			const bAdd = E('button', { 'class': 'btn cbi-button-action', 'click': function() {
-				busy(bAdd, true);
-				return callAdd(sel.value, colo.value.trim())
-					.then(function(r) {
-						if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
-						return refresh();
-					})
-					.catch(function(e) { aMsg.replaceChildren(E('span', { 'class': 'wg-bad' }, e.message)); })
-					.finally(function() { busy(bAdd, false); });
-			} }, _('Add interface'));
-			addSec.replaceChildren(E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Add existing WireGuard / AmneziaWG interface')),
-				E('div', { 'class': 'cbi-section-node wg-node' }, [
-					row(_('Existing interface'), sel, _('Take an already configured WARP/WARP+ interface under node monitoring without changing its keys.')),
-					row(_('Target points (optional)'), colo, _('3-letter IATA codes separated by space, e.g. ARN.')),
-					E('div', { 'class': 'wg-actions' }, [ bAdd ]),
-					aMsg
-				])
-			]));
+		const openAdd = function() {
+			return L.resolveDefault(callStatus(), lastState).then(function(s) {
+				lastState = s || lastState;
+				self.openAddModal(lastState, refresh);
+			});
 		};
 
 		const drawList = function(state) {
+			lastState = state || lastState;
 			const tunnels = (state && state.tunnels) || [];
 			if (!tunnels.length) {
-				listBox.replaceChildren(E('em', { 'class': 'wg-muted' }, _('No WARP interfaces yet. Create one below.')));
+				listBox.replaceChildren(
+					E('button', { 'class': 'wg-empty-add', 'type': 'button', 'click': openAdd }, [
+						E('span', { 'class': 'wg-empty-plus' }, '+'),
+						E('span', { 'class': 'wg-empty-label' }, _('Add WARP interface'))
+					])
+				);
 			} else {
-				listBox.replaceChildren.apply(listBox, tunnels.map(function(x) {
+				const nodes = tunnels.map(function(x) {
 					return self.renderCard(x, refresh);
-				}));
+				});
+				nodes.push(
+					E('button', { 'class': 'wg-add-more', 'type': 'button', 'click': openAdd }, [
+						E('span', {}, '+'),
+						E('span', {}, _('Add interface'))
+					])
+				);
+				listBox.replaceChildren.apply(listBox, nodes);
 			}
 		};
 
@@ -242,73 +344,16 @@ return view.extend({
 				uci.unload('warp-agent') && uci.load('warp-agent')
 			]).then(function(res) {
 				drawList(res[0]);
-				drawAdd(res[0]);
-				const curVia = inVia.value;
-				const nextOpts = [ E('option', { 'value': '' }, _('Direct (auto)')) ];
-				((res[0] && res[0].via_ifaces) || []).forEach(function(v) {
-					nextOpts.push(E('option', { 'value': v.dev, 'selected': v.dev == curVia ? '' : null }, v.label || v.dev));
-				});
-				inVia.replaceChildren.apply(inVia, nextOpts);
 			});
 		};
 
-		drawList(st);
-		drawAdd(st);
+		drawList(lastState);
 
-		// Live status refresh every 10s (updates only cards, leaves forms untouched)
 		poll.add(function() {
 			return L.resolveDefault(callStatus(), null).then(function(s) {
 				if (s) drawList(s);
 			});
 		}, 10);
-
-		// New WARP interface form
-		const inName = E('input', { 'class': 'cbi-input-text', 'placeholder': 'warp0', 'maxlength': 12 });
-		const defZone = st.default_zone || 'lan';
-		const rawZones = Array.isArray(st.zones) && st.zones.length ? st.zones : [ 'lan', 'wan' ];
-		const zoneOpts = rawZones.map(function(z) {
-			return E('option', { 'value': z, 'selected': z == defZone ? '' : null }, z);
-		});
-		if (rawZones.indexOf('warp') < 0)
-			zoneOpts.push(E('option', { 'value': 'warp' }, _('warp (create new zone)')));
-		zoneOpts.push(E('option', { 'value': 'none' }, _('None (do not assign)')));
-		const inZone = E('select', { 'class': 'cbi-input-select' }, zoneOpts);
-		const viaOpts = [ E('option', { 'value': '' }, _('Direct (auto)')) ];
-		((st && st.via_ifaces) || []).forEach(function(v) {
-			viaOpts.push(E('option', { 'value': v.dev }, v.label || v.dev));
-		});
-		const inVia = E('select', { 'class': 'cbi-input-select' }, viaOpts);
-		const inColo = E('input', { 'class': 'cbi-input-text', 'placeholder': 'ARN HEL' });
-		const inIpv6 = E('input', { 'type': 'checkbox' });
-		const inAwg = E('input', { 'type': 'checkbox', 'checked': st.awg_installed ? '' : null, 'disabled': st.awg_installed ? null : '' });
-		const inMask = E('select', { 'class': 'cbi-input-select' }, [
-			E('option', { 'value': 'quic' }, 'QUIC'),
-			E('option', { 'value': 'dns' }, 'DNS'),
-			E('option', { 'value': 'stun' }, 'STUN')
-		]);
-		const maskRow = row(_('Imitation packet (I1)'), inMask, _('First packet sent before handshake (QUIC is recommended).'));
-		const toggleMask = function() { maskRow.style.display = inAwg.checked ? '' : 'none'; };
-		inAwg.addEventListener('change', toggleMask);
-		toggleMask();
-
-		const bReg = E('button', { 'class': 'btn cbi-button-add', 'click': function() {
-			const n = inName.value.trim();
-			if (!/^[a-z][a-z0-9_]{0,11}$/.test(n)) {
-				msgBox.replaceChildren(E('span', { 'class': 'wg-bad' }, _('Name must start with a letter and contain only a-z, 0-9, _ (max 12 chars).')));
-				return;
-			}
-			msgBox.replaceChildren(E('em', {}, _('Registering at Cloudflare…')));
-			busy(bReg, true);
-			return callReg(n, inAwg.checked, inAwg.checked ? inMask.value : '', inColo.value.trim(), inZone.value, inVia.value, inIpv6.checked)
-				.then(function(r) {
-					if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
-					inName.value = '';
-					msgBox.replaceChildren(E('span', { 'class': 'wg-ok' }, _('WARP interface %s created (address %s, endpoint %s).').format(r.name, r.address, r.endpoint)));
-					return refresh();
-				})
-				.catch(function(e) { msgBox.replaceChildren(E('span', { 'class': 'wg-bad' }, e.message)); })
-				.finally(function() { busy(bReg, false); });
-		} }, _('Create WARP interface'));
 
 		const bLogs = E('button', { 'class': 'btn', 'click': function() { self.openLogs(); } }, _('Logs'));
 
@@ -317,26 +362,7 @@ return view.extend({
 				E('h2', {}, 'WARP Agent'),
 				bLogs
 			]),
-			E('div', { 'class': 'cbi-map-descr' }, _('Creates Cloudflare WARP WireGuard/AmneziaWG interfaces on OpenWrt and monitors their Cloudflare node (colo), switching automatically from the endpoint pool if the node changes.')),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('WARP interfaces')),
-				E('div', { 'class': 'cbi-section-node wg-node' }, [ listBox ])
-			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('New WARP interface')),
-				E('div', { 'class': 'cbi-section-node wg-node' }, [
-					row(_('Interface name'), inName, _('Lowercase letters, digits, underscore (e.g. warp0).')),
-					row(_('Firewall zone'), inZone, _('Zone to assign the new interface to (default: lan).')),
-					row(_('Register via (optional)'), inVia, _('Existing active interface to send the Cloudflare registration request through (use if your ISP blocks api.cloudflareclient.com).')),
-					row(_('Target points (optional)'), inColo, _('3-letter IATA codes separated by space, e.g. ARN or ARN HEL. Leave empty for any non-excluded point.')),
-					row(_('Enable IPv6'), inIpv6, _('Assign Cloudflare IPv6 /128 address and ::/0 allowed_ips to the interface.')),
-					row(_('AmneziaWG masking'), inAwg, st.awg_installed ? _('Mask handshake with AmneziaWG (recommended if plain WireGuard is blocked).') : _('Install kmod-amneziawg and amneziawg-tools to enable masking.')),
-					maskRow,
-					E('div', { 'class': 'wg-actions' }, [ bReg ]),
-					msgBox
-				])
-			]),
-			addSec
+			E('div', { 'class': 'cbi-section wg-section' }, [ listBox ])
 		]);
 	}
 });

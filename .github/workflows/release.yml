@@ -78,5 +78,5 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" out/*               --repo "$GITHUB_REPOSITORY"               --title "WARP Agent $VER"               --generate-notes
+            gh release create "$TAG" out/*               --repo "$GITHUB_REPOSITORY"               --title "$TAG"               --generate-notes
           fi

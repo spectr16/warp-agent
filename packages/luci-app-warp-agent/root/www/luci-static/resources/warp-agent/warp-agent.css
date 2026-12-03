@@ -1,28 +1,22 @@
 /* WARP Agent LuCI styles */
-.wg-node {
-	display: flex;
-	flex-direction: column;
-	gap: var(--field-gap, .75rem);
-	padding: var(--control-gap, .5rem) 0 var(--field-gap, 1rem);
-}
-.wg-actions {
+.wg-head-bar {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--control-gap, .5rem);
-	padding: 0 var(--section-inset, 1rem);
+	justify-content: space-between;
+	gap: .5rem;
+	margin-bottom: .75rem;
 }
-.wg-result {
-	padding: 0 var(--section-inset, 1rem);
+.wg-head-bar h2 {
+	margin: 0;
 }
-.wg-result:empty {
-	display: none;
+.wg-section {
+	padding: 1rem;
 }
 .wg-cards {
 	display: flex;
 	flex-direction: column;
-	gap: var(--field-gap, .75rem);
-	padding: 0 var(--section-inset, 1rem);
+	gap: .75rem;
 }
 .wg-card {
 	display: flex;
@@ -51,8 +45,64 @@
 	gap: .25rem;
 	line-height: 1.5;
 }
-.wg-card .wg-actions {
-	padding: 0;
+.wg-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .5rem;
+}
+.wg-empty-add {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	min-height: 14rem;
+	padding: 2rem;
+	border: 2px dashed rgba(128, 128, 128, .4);
+	border-radius: 8px;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+	transition: border-color .15s, background .15s;
+}
+.wg-empty-add:hover {
+	border-color: rgba(128, 128, 128, .8);
+	background: rgba(128, 128, 128, .06);
+}
+.wg-empty-plus {
+	font-size: 4rem;
+	line-height: 1;
+	font-weight: 300;
+	opacity: .75;
+}
+.wg-empty-label {
+	margin-top: .5rem;
+	opacity: .75;
+}
+.wg-add-more {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: .4rem;
+	width: 100%;
+	padding: .65rem 1rem;
+	border: 2px dashed rgba(128, 128, 128, .35);
+	border-radius: 6px;
+	background: transparent;
+	color: inherit;
+	font-size: 1rem;
+	cursor: pointer;
+	transition: border-color .15s, background .15s;
+}
+.wg-add-more:hover {
+	border-color: rgba(128, 128, 128, .75);
+	background: rgba(128, 128, 128, .06);
+}
+.wg-tabs {
+	display: flex;
+	gap: .5rem;
+	margin-bottom: .75rem;
 }
 .wg-badge {
 	display: inline-block;
@@ -73,7 +123,6 @@
 	cursor: pointer;
 	padding: .25rem 0;
 }
-
 pre.wg-log {
 	margin: .5rem 0;
 	padding: .75rem;
@@ -84,11 +133,4 @@ pre.wg-log {
 	font-size: .85em;
 	border: 1px solid rgba(128, 128, 128, .3);
 	border-radius: 4px;
-}
-.wg-head-bar {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: .5rem;
 }

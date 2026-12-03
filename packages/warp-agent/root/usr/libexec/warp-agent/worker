@@ -1,18 +1,17 @@
 #!/usr/bin/ucode
-// WARP Agent CLI: register, add, detach, unregister, proto, pick, pool, status.
-'use strict';
-
+// Internal async worker invoked by warp-agentd (keeps uloop/ubus non-blocking).
 import * as fs from 'fs';
 import * as core from 'warpagent.core';
 import * as warp from 'warpagent.warp';
 import * as warppick from 'warpagent.warppick';
 
-function out_json(r) {
-	printf('%.J\n', r);
-	exit(r?.error ? 1 : 0);
+function out_json(v) {
+	printf('%J\n', v);
+	exit(v && v.error ? 1 : 0);
 }
 
 const cmd = ARGV[0];
+
 switch (cmd) {
 case 'register': {
 	const o = { name: ARGV[1] };
@@ -20,13 +19,12 @@ case 'register': {
 		const m = match(ARGV[i], /^([a-z0-9_]+)=(.+)$/);
 		if (m) o[m[1]] = m[2];
 	}
-	const r = warp.register({
-		name: o.name, api: o.api, peer_key: o.peer,
-		port: o.port ? int(o.port) : null,
+	out_json(warp.register({
+		name: o.name,
+		zone: o.zone,
 		awg: o.awg == '1', mask: o.mask, via: o.via,
-		colo: o.colo, zone: o.zone, ipv6: o.ipv6 == '1'
-	});
-	out_json(r);
+		colo: o.colo, ipv6: o.ipv6 == '1',
+	}));
 }
 case 'add': {
 	let colo = null;
@@ -44,12 +42,12 @@ case 'unregister': {
 case 'proto': {
 	const r = (ARGV[2] == 'wg' || ARGV[2] == 'awg')
 		? warp.set_proto(ARGV[1], ARGV[2] == 'awg', ARGV[3])
-		: { error: 'usage: warp-agent proto <name> wg|awg [quic|dns|stun]' };
+		: { error: 'invalid proto arguments' };
 	out_json(r);
 }
 case 'pick': {
 	if (!core.valid_name(ARGV[1])) out_json({ error: 'invalid tunnel name' });
-	const o = { wait: 30 };
+	const o = {};
 	for (let i = 2; i < length(ARGV); i++) {
 		if (ARGV[i] == '--force') o.force = true;
 		else if (ARGV[i] == '--scan') o.scan = true;
@@ -58,17 +56,10 @@ case 'pick': {
 		else if (index(ARGV[i], 'drop=') == 0) o.drop = substr(ARGV[i], 5);
 	}
 	const r = warppick.tend(ARGV[1], o);
-	fs.mkdir(core.RUN);
+	fs.mkdir(core.RUN, 0755);
 	fs.writefile(sprintf('%s/warp-pick-%s.json', core.RUN, ARGV[1]), sprintf('%J', r));
 	out_json(r);
 }
-case 'pool': {
-	out_json(warppick.state(ARGV[1]));
-}
-case 'status': {
-	out_json({ version: core.VERSION, tunnels: core.list_tunnels(), unmanaged: core.unmanaged_interfaces() });
-}
 default:
-	printf('Usage: warp-agent <register|add|detach|unregister|proto|pick|pool|status> ...\n');
-	exit(1);
+	out_json({ error: 'unknown worker command' });
 }
