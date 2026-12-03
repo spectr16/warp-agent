@@ -23,7 +23,13 @@
 wget -qO- https://github.com/spectr16/warp-agent/releases/latest/download/install.sh | sh
 ```
 
-После первой установки обновите страницу LuCI (`Ctrl+F5`) или перелогиньтесь.
+Если скрипт не сработал по каким то причинам, установите вручную. Для этого скачайте .apk с релизов на роутер и установите командой
+
+```sh
+apk add --allow-untrusted warp-agent-1.2.0-r1.apk luci-app-warp-agent-1.2.0-r1.apk
+```
+
+После первой установки обновите перелогиньтесь.
 
 ## Использование
 

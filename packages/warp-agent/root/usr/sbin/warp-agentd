@@ -27,8 +27,12 @@ if (!conn) {
 	exit(1);
 }
 
-// Clean up leftover scanner interfaces / rules / lock from a previous crash or kill
+// Clean up leftover scanner interfaces / rules / lock and orphan pool files on startup
 try { warppick.cleanup_orphans(); } catch (e) { core.log('cleanup: ' + e); }
+try {
+	const orphans = warppool.cleanup_orphans();
+	if (length(orphans)) core.log('removed orphan pool files: ' + join(', ', orphans));
+} catch (e) { core.log('pool cleanup: ' + e); }
 
 function warp_colo(name) {
 	const f = split(trim(fs.readfile(sprintf('%s/warp-%s.colo', core.RUN, name)) ?? ''), ' ');
@@ -233,6 +237,17 @@ function set_log_level(verbose) {
 	return { verbose: !!verbose };
 }
 
+function cancel_tunnel(name) {
+	delete warp_queue[name];
+	if (warp_busy == name && warp_proc) {
+		const p = warp_proc;
+		clear_watch();
+		try { p.delete(); } catch (e) { }
+		try { warppick.cleanup_orphans(); } catch (e) { }
+		warp_busy = null;
+	}
+}
+
 const S = { ubus_rpc_session: '' };
 
 conn.publish('warp-agent', {
@@ -282,6 +297,7 @@ conn.publish('warp-agent', {
 	detach: {
 		call: (req) => {
 			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
+			cancel_tunnel(req.args.name);
 			return cli_job(req, [ 'detach', req.args.name ]);
 		},
 		args: { ...S, name: '' }
@@ -289,6 +305,7 @@ conn.publish('warp-agent', {
 	unregister: {
 		call: (req) => {
 			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
+			cancel_tunnel(req.args.name);
 			return cli_job(req, [ 'unregister', req.args.name ]);
 		},
 		args: { ...S, name: '' }

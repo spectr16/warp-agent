@@ -169,6 +169,7 @@ export function load(name) {
 };
 
 export function save(name, st, force) {
+	if (cursor().get('warp-agent', name) != 'tunnel') return false;
 	fs.mkdir(RUN);
 	const tmp = run_file(name) + '.new';
 	fs.writefile(tmp, sprintf('%J', st));
@@ -189,4 +190,22 @@ export function save(name, st, force) {
 export function remove(name) {
 	fs.unlink(run_file(name));
 	fs.unlink(flash_file(name));
+};
+
+export function cleanup_orphans() {
+	const c = cursor();
+	const dir = PERSIST + '/warp';
+	const removed = [];
+	for (let f in (fs.lsdir(dir) ?? [])) {
+		const m = match(f, /^([a-z][a-z0-9_]{0,11})\.pool$/);
+		if (!m) continue;
+		const name = m[1];
+		if (c.get('warp-agent', name) != 'tunnel') {
+			remove(name);
+			fs.unlink(sprintf('%s/warp-%s.colo', RUN, name));
+			fs.unlink(sprintf('%s/warp-pick-%s.json', RUN, name));
+			push(removed, name);
+		}
+	}
+	return removed;
 };

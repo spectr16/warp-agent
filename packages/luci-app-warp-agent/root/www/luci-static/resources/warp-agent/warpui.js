@@ -170,12 +170,12 @@ return baseclass.extend({
 		const proto = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'wg', 'selected': isAwg ? null : '' }, 'WireGuard'),
 			E('option', { 'value': 'awg', 'selected': isAwg ? '' : null }, _('AmneziaWG (masking)')) ]);
+		const rawMask = (g('warp_i1_mask') || '').toLowerCase();
+		const curMask = (rawMask == 'dns' || rawMask == 'stun') ? rawMask : 'quic';
 		const mask = E('select', { 'class': 'cbi-input-select' }, [
-			E('option', { 'value': '' }, isAwg ? _('keep the current one') : 'QUIC'),
-			E('option', { 'value': 'quic' }, 'QUIC'),
-			E('option', { 'value': 'dns' }, 'DNS'),
-			E('option', { 'value': 'stun' }, 'STUN') ]);
-		if (!isAwg) mask.removeChild(mask.options[1]);
+			E('option', { 'value': 'quic', 'selected': curMask == 'quic' ? '' : null }, 'QUIC'),
+			E('option', { 'value': 'dns', 'selected': curMask == 'dns' ? '' : null }, 'DNS'),
+			E('option', { 'value': 'stun', 'selected': curMask == 'stun' ? '' : null }, 'STUN') ]);
 		const autoI1 = E('input', { 'type': 'checkbox', 'checked': g('warp_auto_i1') == '1' ? '' : null });
 		const maskRow = row(_('I1 packet'), mask);
 		const autoI1Row = row(_('Auto-rotate I1'), autoI1, _('Switch QUIC -> DNS -> STUN after 2 outages.'));
@@ -248,8 +248,8 @@ return baseclass.extend({
 			},
 			after: function() {
 				const awg = proto.value == 'awg';
-				if (awg == isAwg && !(awg && mask.value)) return Promise.resolve();
-				return callProto(x.name, awg, awg ? (mask.value || (isAwg ? '' : 'quic')) : '').then(function(r) {
+				if (awg == isAwg && (!awg || mask.value == curMask)) return Promise.resolve();
+				return callProto(x.name, awg, awg ? mask.value : '').then(function(r) {
 					if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
 				});
 			}
