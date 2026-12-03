@@ -1,6 +1,6 @@
 # WARP Agent for OpenWrt
 
-Менеджер интерфейсов **Cloudflare WARP** (WireGuard / AmneziaWG) и контроллер нод (`colo`) для OpenWrt 25.12+ с веб-интерфейсом LuCI. Извлечён из [B1ays/detour](https://github.com/B1ays/detour) (MIT) без PBR, `nftables` и прокси-движков.
+Менеджер интерфейсов **Cloudflare WARP** (WireGuard / AmneziaWG) и контроллер нод (`colo`) для OpenWrt 25.12+ с веб-интерфейсом LuCI. Извлечён из [detour](https://github.com/B1ays/detour).
 
 ## Возможности
 
