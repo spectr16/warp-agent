@@ -20,7 +20,7 @@
 ## Установка (OpenWrt 25.12+)
 
 ```sh
-wget -qO- https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+wget -qO- https://github.com/spectr16/warp-agent/releases/latest/download/install.sh | sh
 ```
 
 После первой установки обновите страницу LuCI (`Ctrl+F5`) или перелогиньтесь.
