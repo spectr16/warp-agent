@@ -1,12 +1,12 @@
 # WARP Agent for OpenWrt
 
-Менеджер интерфейсов **Cloudflare WARP** (WireGuard / AmneziaWG) и контроллер нод (`colo`) для OpenWrt 25.12+ с веб-интерфейсом LuCI. Извлечён из [detour](https://github.com/B1ays/detour).
+Менеджер интерфейсов **Cloudflare WARP** (WG / AWG) и контроллер нод (`colo`) для OpenWrt 25.12+ с веб-интерфейсом LuCI. Извлечён из [detour](https://github.com/B1ays/detour).
 
 ## Возможности
 
-* Регистрация WARP и создание интерфейса OpenWrt (`WireGuard` / `AmneziaWG`, `defaultroute=0`, опциональный IPv6 и выбор зоны фаервола).
+* Регистрация WARP и создание интерфейса OpenWrt (`WG` / `AWG`, опциональный IPv6 и выбор зоны фаервола).
 * Регистрация через выбранный активный интерфейс (`Register via`) для обхода блокировки `api.cloudflareclient.com`.
-* Подключение уже настроенных WireGuard/AmneziaWG-интерфейсов (**Existing** / **Detach**) без изменения ключей.
+* Подключение уже настроенных WG/AWG интерфейсов, **Existing** / **Detach** без изменения ключей.
 * Мониторинг нод Cloudflare (`colo`, например `ARN`, `HEL`), пул проверенных эндпоинтов и фоновый сканер без разрыва рабочего туннеля.
 * Авто-ротация профиля маскировки `I1` (`QUIC → DNS → STUN`) после двух `outage` подряд.
 
@@ -29,8 +29,6 @@ wget -qO- https://github.com/spectr16/warp-agent/releases/latest/download/instal
 apk add --allow-untrusted warp-agent-1.2.0-r1.apk luci-app-warp-agent-1.2.0-r1.apk
 ```
 
-После первой установки обновите перелогиньтесь.
-
 ## Использование
 
 Откройте **Services → WARP Agent**:
@@ -49,7 +47,7 @@ apk add --allow-untrusted warp-agent-1.2.0-r1.apk luci-app-warp-agent-1.2.0-r1.a
 sh build-apk.sh
 ```
 
-Пакеты собираются в `out/` (через `apk-tools 3` или Docker `alpine:edge`). При пуше тега `v*` GitHub Actions автоматически собирает `.apk` и публикует релиз вместе с `install.sh`.
+Пакеты собираются в `out/` (через `apk-tools 3` или Docker `alpine:edge`).
 
 ## Удаление
 
