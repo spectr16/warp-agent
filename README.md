@@ -20,7 +20,7 @@
 ## Установка (OpenWrt 25.12+)
 
 ```sh
-wget -qO- https://github.com/spectr16/warp-agent/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/spectr16/warp-agent/releases/latest/download/install.sh | sh
 ```
 
 Если скрипт не сработал по каким то причинам, установите вручную. Для этого скачайте .apk с релизов на роутер и установите командой

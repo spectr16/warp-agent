@@ -1,7 +1,7 @@
 #!/bin/sh
 # WARP Agent installer for OpenWrt 25.12+ (apk)
 # One-liner from GitHub Releases:
-#   wget -qO- https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+#   wget -qO- https://github.com/spectr16/warp-agent/releases/latest/download/install.sh | sh
 # Optional env vars:
 #   WARP_AGENT_REPO  GitHub repo in owner/name format (filled automatically in releases)
 #   NO_LUCI=1        install only warp-agent without LuCI web interface
