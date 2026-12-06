@@ -14,7 +14,8 @@ const E = function(tag, attr, data) {
 const callStatus   = rpc.declare({ object: 'warp-agent', method: 'status' });
 const callLogs     = rpc.declare({ object: 'warp-agent', method: 'logs' });
 const callLogLevel = rpc.declare({ object: 'warp-agent', method: 'log_level', params: [ 'verbose' ] });
-const callReg      = rpc.declare({ object: 'warp-agent', method: 'register',   params: [ 'name', 'awg', 'mask', 'colo', 'zone', 'via', 'ipv6' ] });
+const callReg      = rpc.declare({ object: 'warp-agent', method: 'register',   params: [ 'name', 'awg', 'mask', 'i1', 'colo', 'zone', 'via', 'ipv6' ] });
+const CPS_RE = /^(<(b 0x([0-9a-fA-F]{2})+|r [1-9][0-9]{0,3}|rc [1-9][0-9]{0,3}|rd [1-9][0-9]{0,3}|c|t)>)+$/;
 const callAdd      = rpc.declare({ object: 'warp-agent', method: 'add',        params: [ 'name', 'colo' ] });
 const callDetach   = rpc.declare({ object: 'warp-agent', method: 'detach',     params: [ 'name' ] });
 const callUnreg    = rpc.declare({ object: 'warp-agent', method: 'unregister', params: [ 'name' ] });
@@ -92,35 +93,38 @@ return view.extend({
 	},
 
 	openSettings: function(x, onSaved) {
-		const wf = warpui.fields(x);
-		const err = E('div', { 'class': 'wg-bad' });
-		const bSave = E('button', { 'class': 'btn cbi-button-positive', 'click': function() {
-			err.replaceChildren();
-			try { wf.save(); } catch (e) { err.replaceChildren(e.message); return; }
-			busy(bSave, true);
-			return uci.save()
-				.then(function() { return uci.changes(); })
-				.then(function(ch) {
-					if (ch && Object.keys(ch).length)
-						return uci.apply().catch(function(e) {
-							if (!/code 5\b/i.test(String((e && e.message) || e))) throw e;
-						});
-				})
-				.then(function() { if (ui.changes && ui.changes.init) ui.changes.init(); })
-				.then(function() { return wf.after(); })
-				.then(function() { return L.resolveDefault(callReload(), {}); })
-				.then(function() { ui.hideModal(); if (onSaved) onSaved(); })
-				.catch(function(e) { err.replaceChildren(e.message || String(e)); })
-				.finally(function() { busy(bSave, false); });
-		} }, _('Save'));
-		ui.showModal(_('Settings — %s').format(x.label || x.name), [
-			E('div', {}, wf.nodes),
-			err,
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
-				bSave
-			])
-		]);
+		uci.unload('warp-agent');
+		return uci.load('warp-agent').then(function() {
+			const wf = warpui.fields(x);
+			const err = E('div', { 'class': 'wg-bad' });
+			const bSave = E('button', { 'class': 'btn cbi-button-positive', 'click': function() {
+				err.replaceChildren();
+				try { wf.save(); } catch (e) { err.replaceChildren(e.message); return; }
+				busy(bSave, true);
+				return uci.save()
+					.then(function() { return uci.changes(); })
+					.then(function(ch) {
+						if (ch && Object.keys(ch).length)
+							return uci.apply().catch(function(e) {
+								if (!/code 5\b/i.test(String((e && e.message) || e))) throw e;
+							});
+					})
+					.then(function() { if (ui.changes && ui.changes.init) ui.changes.init(); })
+					.then(function() { return wf.after(); })
+					.then(function() { return L.resolveDefault(callReload(), {}); })
+					.then(function() { ui.hideModal(); return onSaved ? onSaved() : null; })
+					.catch(function(e) { err.replaceChildren(e.message || String(e)); })
+					.finally(function() { busy(bSave, false); });
+			} }, _('Save'));
+			ui.showModal(_('Settings — %s').format(x.label || x.name), [
+				E('div', {}, wf.nodes),
+				err,
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
+					bSave
+				])
+			]);
+		});
 	},
 
 	openAddModal: function(st, onDone) {
@@ -150,12 +154,21 @@ return view.extend({
 		const inAwg = E('input', { 'type': 'checkbox', 'checked': st && st.awg_installed ? '' : null, 'disabled': st && st.awg_installed ? null : '' });
 		const inMask = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'quic' }, 'QUIC'),
+			E('option', { 'value': 'dtls' }, 'DTLS 1.2'),
 			E('option', { 'value': 'dns' }, 'DNS'),
-			E('option', { 'value': 'stun' }, 'STUN')
+			E('option', { 'value': 'stun' }, 'STUN'),
+			E('option', { 'value': 'sip' }, 'SIP'),
+			E('option', { 'value': 'custom' }, _('Custom'))
 		]);
+		const inCustomI1 = E('input', { 'class': 'cbi-input-text', 'placeholder': '<b 0x...><r 16>' });
 		const maskRow = row(_('I1 packet'), inMask);
-		const toggleMask = function() { maskRow.style.display = inAwg.checked ? '' : 'none'; };
+		const customI1Row = row(_('Custom I1'), inCustomI1, _('CPS tags: <b 0x..> <r N> <rc N> <rd N> <c> <t>'));
+		const toggleMask = function() {
+			maskRow.style.display = inAwg.checked ? '' : 'none';
+			customI1Row.style.display = (inAwg.checked && inMask.value == 'custom') ? '' : 'none';
+		};
 		inAwg.addEventListener('change', toggleMask);
+		inMask.addEventListener('change', toggleMask);
 		toggleMask();
 
 		const newPane = E('div', {}, [
@@ -165,7 +178,8 @@ return view.extend({
 			row(_('Target points'), inColo, _('IATA codes, optional.')),
 			row(_('IPv6'), inIpv6),
 			row(_('AmneziaWG'), inAwg, st && st.awg_installed ? null : _('Install kmod-amneziawg & amneziawg-tools.')),
-			maskRow
+			maskRow,
+			customI1Row
 		]);
 
 		// Existing interface fields
@@ -186,9 +200,14 @@ return view.extend({
 					msg.replaceChildren(E('span', { 'class': 'wg-bad' }, _('Invalid name (a-z, 0-9, _, max 12).')));
 					return;
 				}
+				const ci1 = inCustomI1.value.trim();
+				if (inAwg.checked && inMask.value == 'custom' && (!ci1 || !CPS_RE.test(ci1))) {
+					msg.replaceChildren(E('span', { 'class': 'wg-bad' }, _('Invalid Custom I1 CPS syntax.')));
+					return;
+				}
 				msg.replaceChildren(E('em', {}, _('Registering…')));
 				busy(bSubmit, true);
-				return callReg(n, inAwg.checked, inAwg.checked ? inMask.value : '', inColo.value.trim(), inZone.value, inVia.value, inIpv6.checked)
+				return callReg(n, inAwg.checked, inAwg.checked ? inMask.value : '', (inAwg.checked && inMask.value == 'custom') ? ci1 : '', inColo.value.trim(), inZone.value, inVia.value, inIpv6.checked)
 					.then(function(r) {
 						if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
 						ui.hideModal();
@@ -339,9 +358,10 @@ return view.extend({
 		};
 
 		const refresh = function() {
+			uci.unload('warp-agent');
 			return Promise.all([
 				L.resolveDefault(callStatus(), {}),
-				uci.unload('warp-agent') && uci.load('warp-agent')
+				uci.load('warp-agent')
 			]).then(function(res) {
 				drawList(res[0]);
 			});

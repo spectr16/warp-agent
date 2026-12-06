@@ -18,7 +18,7 @@ let warp_timer = null;
 const warp_last = {}, warp_queue = {}, warp_back = {}, warp_outages = {};
 const net_prev = {}, net_stalls = {};
 
-const I1_ORDER = [ 'quic', 'dns', 'stun' ];
+const I1_ORDER = [ 'quic', 'dtls', 'dns', 'stun', 'sip' ];
 
 uloop.init();
 const conn = ubus.connect();
@@ -54,6 +54,7 @@ function tunnel_status() {
 			label: t.label,
 			enabled: t.enabled,
 			proto: t.proto,
+			i1: t.awg ? (c.get('network', t.iface, 'awg_i1') ?? '') : '',
 			awg: t.awg,
 			added: t.added,
 			up: t.up,
@@ -275,6 +276,7 @@ conn.publish('warp-agent', {
 			if (req.args.awg) push(argv, 'awg=1');
 			if (req.args.ipv6) push(argv, 'ipv6=1');
 			if (length(req.args.mask ?? '')) push(argv, 'mask=' + req.args.mask);
+			if (length(req.args.i1 ?? '')) push(argv, 'i1=' + req.args.i1);
 			if (length(req.args.colo ?? '')) push(argv, 'colo=' + req.args.colo);
 			if (length(req.args.zone ?? '')) push(argv, 'zone=' + req.args.zone);
 			if (length(req.args.via ?? '')) {
@@ -283,7 +285,7 @@ conn.publish('warp-agent', {
 			}
 			return cli_job(req, argv);
 		},
-		args: { ...S, name: '', awg: false, mask: '', colo: '', zone: '', via: '', ipv6: false }
+		args: { ...S, name: '', awg: false, mask: '', i1: '', colo: '', zone: '', via: '', ipv6: false }
 	},
 	add: {
 		call: (req) => {
@@ -313,9 +315,14 @@ conn.publish('warp-agent', {
 	proto: {
 		call: (req) => {
 			if (!core.valid_name(req.args.name)) return { error: 'invalid tunnel name' };
-			return cli_job(req, [ 'proto', req.args.name, req.args.awg ? 'awg' : 'wg', ...(length(req.args.mask ?? '') ? [ req.args.mask ] : []) ]);
+			const argv = [ 'proto', req.args.name, req.args.awg ? 'awg' : 'wg' ];
+			if (length(req.args.mask ?? '')) {
+				push(argv, req.args.mask);
+				if (length(req.args.i1 ?? '')) push(argv, req.args.i1);
+			}
+			return cli_job(req, argv);
 		},
-		args: { ...S, name: '', awg: false, mask: '' }
+		args: { ...S, name: '', awg: false, mask: '', i1: '' }
 	},
 	scan:  { call: (req) => warp_ask(req, [ '--scan' ]), args: { ...S, name: '' } },
 	check: { call: (req) => warp_ask(req, []), args: { ...S, name: '' } },

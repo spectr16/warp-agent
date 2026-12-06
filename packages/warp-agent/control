@@ -1,5 +1,5 @@
 name=warp-agent
-version=1.2.0-r1
+version=1.2.1-r1
 description=WARP Agent: Cloudflare WARP interface generator and Cloudflare node (colo) monitor for OpenWrt
 license=MIT
 depends=curl openssl-util ucode ucode-mod-ubus ucode-mod-uloop ucode-mod-uci ucode-mod-fs ip-full

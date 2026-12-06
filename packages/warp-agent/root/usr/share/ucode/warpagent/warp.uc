@@ -12,6 +12,21 @@ const DIR = PERSIST + '/warp';
 const RE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
 const API_HOST = 'api.cloudflareclient.com';
 const API_IPS = [ '162.159.137.105', '162.159.138.105' ];
+const I1_PROFILES = [ 'quic', 'dtls', 'dns', 'stun', 'sip' ];
+const CPS_RE = /^(<(b 0x([0-9a-fA-F]{2})+|r [1-9][0-9]{0,3}|rc [1-9][0-9]{0,3}|rd [1-9][0-9]{0,3}|c|t)>)+$/;
+
+function make_i1(mask, custom_i1) {
+	if (mask == 'custom') {
+		const v = trim(custom_i1 ?? '');
+		if (!length(v) || !match(v, CPS_RE)) return { error: 'invalid custom I1 CPS packet (use <b 0x..>, <r N>, <rc N>, <rd N>, <c>, <t>)' };
+		return { mask: 'custom', i1: v };
+	}
+	const m = (mask != null && length(mask)) ? mask : 'quic';
+	if (index(I1_PROFILES, m) < 0) return { error: 'I1 profile: quic, dtls, dns, stun, sip or custom' };
+	const i1 = trim(run('/usr/libexec/warp-agent/warp-i1 ' + shq(m)).out);
+	if (!match(i1, CPS_RE)) return { error: 'warp-i1 made no packet' };
+	return { mask: m, i1 };
+}
 
 function tmpfile(name, text) {
 	fs.mkdir(RUN);
@@ -100,6 +115,11 @@ export function register(opts) {
 	if (c.get('network', name)) return { error: 'network interface ' + name + ' already exists' };
 	if (c.get('warp-agent', name)) return { error: 'WARP tunnel ' + name + ' already exists' };
 
+	let i1_res = null;
+	if (opts.awg) {
+		i1_res = make_i1(opts.mask, opts.i1);
+		if (i1_res.error) return { error: i1_res.error };
+	}
 	const tool = (opts.awg && fs.access('/usr/bin/awg')) ? 'awg' : 'wg';
 	const kp = keypair(tool);
 	if (!kp) return { error: tool + ' genkey failed (is ' + (opts.awg ? 'amneziawg-tools' : 'wireguard-tools') + ' installed?)' };
@@ -140,7 +160,6 @@ export function register(opts) {
 	const use_v6 = !!(opts.ipv6 && v6 && match(v6, /^[0-9a-fA-F:]+$/));
 	const addrs = use_v6 ? [ v4 + '/32', v6 + '/128' ] : [ v4 + '/32' ];
 	const allowed = use_v6 ? [ '0.0.0.0/0', '::/0' ] : [ '0.0.0.0/0' ];
-	const mask_name = (opts.mask && index([ 'quic', 'dns', 'stun' ], opts.mask) >= 0) ? opts.mask : 'quic';
 
 	// netifd WireGuard / AmneziaWG interface
 	c.set('network', name, 'interface');
@@ -153,8 +172,7 @@ export function register(opts) {
 	if (opts.awg) {
 		for (let k, v in { awg_jc: '4', awg_jmin: '40', awg_jmax: '70', awg_s1: '0', awg_s2: '0', awg_h1: '1', awg_h2: '2', awg_h3: '3', awg_h4: '4' })
 			c.set('network', name, k, v);
-		const i1 = trim(run('/usr/libexec/warp-agent/warp-i1 ' + shq(mask_name)).out);
-		if (match(i1, /^(<(b 0x[0-9a-fA-F]+|r [0-9]+)>)+$/)) c.set('network', name, 'awg_i1', i1);
+		if (i1_res && i1_res.i1) c.set('network', name, 'awg_i1', i1_res.i1);
 	}
 	const ps = (opts.awg ? 'amneziawg_' : 'wireguard_') + name;
 	const psec = c.add('network', ps);
@@ -170,7 +188,7 @@ export function register(opts) {
 	c.set('warp-agent', name, 'enabled', '1');
 	c.set('warp-agent', name, 'iface', name);
 	c.set('warp-agent', name, 'label', 'WARP ' + name);
-	if (opts.awg) c.set('warp-agent', name, 'warp_i1_mask', mask_name);
+	if (opts.awg && i1_res) c.set('warp-agent', name, 'warp_i1_mask', i1_res.mask);
 	if (opts.colo && length(opts.colo)) {
 		const cl = filter(split(uc(opts.colo), /[ \t,]+/), (x) => match(x, /^[A-Z]{3}$/));
 		if (length(cl)) c.set('warp-agent', name, 'warp_colo', cl);
@@ -267,18 +285,21 @@ export function unregister(name) {
 	return { name, deregistered: api_ok };
 };
 
-export function set_proto(name, awg, mask) {
+export function set_proto(name, awg, mask, custom_i1) {
 	if (!valid_name(name)) return { error: 'invalid tunnel name' };
 	const c = cursor();
 	if (c.get('warp-agent', name) != 'tunnel') return { error: 'no WARP tunnel ' + name };
-	if (mask != null && length(mask) && index([ 'quic', 'dns', 'stun' ], mask) < 0)
-		return { error: 'I1 profile: quic, dns or stun' };
 	if (awg && !fs.access('/usr/bin/awg'))
 		return { error: 'AmneziaWG is not installed (kmod-amneziawg, amneziawg-tools)' };
 	const iface = c.get('warp-agent', name, 'iface') ?? name;
 	const was = c.get('network', iface, 'proto');
 	if (was != 'wireguard' && was != 'amneziawg') return { error: 'no WireGuard interface ' + iface };
 	const want = awg ? 'amneziawg' : 'wireguard';
+	let i1_res = null;
+	if (awg && (want != was || (mask != null && length(mask)))) {
+		i1_res = make_i1(mask, custom_i1);
+		if (i1_res.error) return { error: i1_res.error };
+	}
 	if (want != was) {
 		const peers = [];
 		c.foreach('network', was + '_' + iface, (s) => push(peers, s));
@@ -292,12 +313,9 @@ export function set_proto(name, awg, mask) {
 	if (awg) {
 		for (let k, v in { awg_jc: '4', awg_jmin: '40', awg_jmax: '70', awg_s1: '0', awg_s2: '0', awg_h1: '1', awg_h2: '2', awg_h3: '3', awg_h4: '4' })
 			if (want != was || c.get('network', iface, k) == null) c.set('network', iface, k, v);
-		if (want != was || (mask != null && length(mask))) {
-			const m = length(mask ?? '') ? mask : 'quic';
-			const i1 = trim(run('/usr/libexec/warp-agent/warp-i1 ' + shq(m)).out);
-			if (!match(i1, /^(<(b 0x[0-9a-fA-F]+|r [0-9]+)>)+$/)) return { error: 'warp-i1 made no packet' };
-			c.set('network', iface, 'awg_i1', i1);
-			c.set('warp-agent', name, 'warp_i1_mask', m);
+		if (i1_res) {
+			c.set('network', iface, 'awg_i1', i1_res.i1);
+			c.set('warp-agent', name, 'warp_i1_mask', i1_res.mask);
 		}
 	}
 	else {

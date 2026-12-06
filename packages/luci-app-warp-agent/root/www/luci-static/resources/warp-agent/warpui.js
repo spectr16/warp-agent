@@ -13,7 +13,8 @@ const callPool  = rpc.declare({ object: 'warp-agent', method: 'pool',  params: [
 const callScan  = rpc.declare({ object: 'warp-agent', method: 'scan',  params: [ 'name' ] });
 const callUse   = rpc.declare({ object: 'warp-agent', method: 'use',   params: [ 'name', 'endpoint' ] });
 const callDrop  = rpc.declare({ object: 'warp-agent', method: 'drop',  params: [ 'name', 'endpoint' ] });
-const callProto = rpc.declare({ object: 'warp-agent', method: 'proto', params: [ 'name', 'awg', 'mask' ] });
+const callProto = rpc.declare({ object: 'warp-agent', method: 'proto', params: [ 'name', 'awg', 'mask', 'i1' ] });
+const CPS_RE = /^(<(b 0x([0-9a-fA-F]{2})+|r [1-9][0-9]{0,3}|rc [1-9][0-9]{0,3}|rd [1-9][0-9]{0,3}|c|t)>)+$/;
 
 function list(v) { return Array.isArray(v) ? v : (v ? String(v).split(/[\s,]+/).filter(Boolean) : []); }
 function country(cc) {
@@ -171,20 +172,29 @@ return baseclass.extend({
 			E('option', { 'value': 'wg', 'selected': isAwg ? null : '' }, 'WireGuard'),
 			E('option', { 'value': 'awg', 'selected': isAwg ? '' : null }, _('AmneziaWG (masking)')) ]);
 		const rawMask = (g('warp_i1_mask') || '').toLowerCase();
-		const curMask = (rawMask == 'dns' || rawMask == 'stun') ? rawMask : 'quic';
+		const validMasks = [ 'quic', 'dtls', 'dns', 'stun', 'sip', 'custom' ];
+		const curMask = validMasks.indexOf(rawMask) >= 0 ? rawMask : 'quic';
+		const curI1 = (curMask == 'custom' && x.i1) ? x.i1 : '';
 		const mask = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'quic', 'selected': curMask == 'quic' ? '' : null }, 'QUIC'),
+			E('option', { 'value': 'dtls', 'selected': curMask == 'dtls' ? '' : null }, 'DTLS 1.2'),
 			E('option', { 'value': 'dns', 'selected': curMask == 'dns' ? '' : null }, 'DNS'),
-			E('option', { 'value': 'stun', 'selected': curMask == 'stun' ? '' : null }, 'STUN') ]);
+			E('option', { 'value': 'stun', 'selected': curMask == 'stun' ? '' : null }, 'STUN'),
+			E('option', { 'value': 'sip', 'selected': curMask == 'sip' ? '' : null }, 'SIP'),
+			E('option', { 'value': 'custom', 'selected': curMask == 'custom' ? '' : null }, _('Custom')) ]);
+		const customI1 = E('input', { 'class': 'cbi-input-text', 'value': curI1, 'placeholder': '<b 0x...><r 16>' });
 		const autoI1 = E('input', { 'type': 'checkbox', 'checked': g('warp_auto_i1') == '1' ? '' : null });
 		const maskRow = row(_('I1 packet'), mask);
-		const autoI1Row = row(_('Auto-rotate I1'), autoI1, _('Switch QUIC -> DNS -> STUN after 2 outages.'));
+		const customI1Row = row(_('Custom I1'), customI1, _('CPS tags: <b 0x..> <r N> <rc N> <rd N> <c> <t>'));
+		const autoI1Row = row(_('Auto-rotate I1'), autoI1, _('Switch profile after 2 outages.'));
 		const showMask = function() {
 			const on = proto.value == 'awg';
 			maskRow.style.display = on ? '' : 'none';
+			customI1Row.style.display = (on && mask.value == 'custom') ? '' : 'none';
 			autoI1Row.style.display = on ? '' : 'none';
 		};
 		proto.addEventListener('change', showMask);
+		mask.addEventListener('change', showMask);
 		showMask();
 		const nodes = [
 			row(_('Label'), label),
@@ -192,6 +202,7 @@ return baseclass.extend({
 			E('h4', {}, _('Protocol')),
 			row(_('Protocol'), proto),
 			maskRow,
+			customI1Row,
 			autoI1Row,
 			E('h4', {}, _('Points')),
 			row(_('Only points'), colo, _('3-letter IATA codes, empty = any.')),
@@ -245,11 +256,17 @@ return baseclass.extend({
 				pl.forEach(function(p) { if (!/^\d+$/.test(p) || +p < 1 || +p > 65535) throw new Error(_('Ports to try: «%s» is not a port').format(p)); });
 				setl('warp_ports', pl);
 				setn('warp_budget', budget, 20, 900, 1, _('Scan time, s'));
+				if (proto.value == 'awg' && mask.value == 'custom') {
+					const v = customI1.value.trim();
+					if (!v || !CPS_RE.test(v)) throw new Error(_('Invalid Custom I1 CPS syntax'));
+				}
 			},
 			after: function() {
 				const awg = proto.value == 'awg';
-				if (awg == isAwg && (!awg || mask.value == curMask)) return Promise.resolve();
-				return callProto(x.name, awg, awg ? mask.value : '').then(function(r) {
+				const ci1 = customI1.value.trim();
+				const sameMask = !awg || (mask.value == curMask && (mask.value != 'custom' || ci1 == curI1));
+				if (awg == isAwg && sameMask) return Promise.resolve();
+				return callProto(x.name, awg, awg ? mask.value : '', (awg && mask.value == 'custom') ? ci1 : '').then(function(r) {
 					if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
 				});
 			}

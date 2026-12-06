@@ -1,14 +1,10 @@
 #!/bin/sh
-# AmneziaWG I1 masking for WARP (the first packet before every handshake) - ported from stock warp.sh.
-# Stock finding (AX3600, 30.10.2026): a DPI that decrypts QUIC Initials (the keys come from the packet,
-# RFC 9001 §5.2) dropped the old "QUIC header over random bytes"; a REAL QUIC Initial whose payload is a
-# ClientHello (SNI I1_SNI), a DNS query or a STUN request passed. So: QUIC v1, pn 0, 8-byte DCID, CRYPTO
-# frame with a ClientHello, PADDING to 1200 bytes; only the hello's random and the GCM tag are <r N>.
-# Needs openssl (openssl-util); without it - the DNS query masking (never an empty line: awg refuses it).
-#   warp-i1 [quic|dns|stun] [sni]
+# AmneziaWG I1 masking for WARP (the first packet before every handshake).
+# Profiles: quic (QUIC v1 Initial), dtls (DTLS 1.2 ClientHello), dns (DNS A + EDNS0), stun (STUN Binding), sip (SIP OPTIONS).
+#   warp-i1 [quic|dtls|dns|stun|sip] [sni]
 I1_SNI=${2:-www.apple.com}
 QSALT=38762cf7f55934b34d179ae6a4c80cadccbb7f0a          # QUIC v1 initial salt
-MASK_RE='^(<(b 0x[0-9a-fA-F]+|r [0-9]+|rc [0-9]+|rd [0-9]+|c|t)>)+$'
+MASK_RE='^(<(b 0x([0-9a-fA-F]{2})+|r [1-9][0-9]{0,3}|rc [1-9][0-9]{0,3}|rd [1-9][0-9]{0,3}|c|t)>)+$'
 h2b() { printf "$(printf '%s' "$1" | sed 's/../\\x&/g')"; }
 b2h() { hexdump -v -e '/1 "%02x"'; }
 hmac() { openssl dgst -sha256 -mac HMAC -macopt "hexkey:$1" 2>/dev/null | sed -n 's/^.*= *//p'; }
@@ -43,15 +39,28 @@ gen_quic() {
 	printf '<b 0x%s%s><r %s><b 0x%s><r 16>' "$_qhd" "$(printf '%s' "$_qct" | cut -c1-$(( _qkp * 2 )))" "$_qr" \
 		"$(printf '%s' "$_qct" | cut -c$(( (_qkp + _qr) * 2 + 1 ))-)"
 }
+gen_dtls() {   # DTLS 1.2 ClientHello (RFC 6347) with 32-byte random and standard TLS extensions
+	_dt_ext="000a00080006001d00170018000b00020100000d000c000a0403080404010503080500170000ff01000100"
+	_dt_tail="0000000cc02bc02fcca9cca8c02cc0300100$(printf '%04x' $(( ${#_dt_ext} / 2 )))$_dt_ext"
+	_dt_blen=$(( 2 + 32 + ${#_dt_tail} / 2 ))
+	_dt_hlen=$(( 12 + _dt_blen ))
+	printf '<b 0x16fefd0000000000000000%04x01%06x0000000000%06xfefd><r 32><b 0x%s>' \
+		"$_dt_hlen" "$_dt_blen" "$_dt_blen" "$_dt_tail"
+}
 gen_dns() {   # an A query for I1_SNI with EDNS0 padding (96 random bytes)
 	_qn=""; _qr=$I1_SNI
 	while [ -n "$_qr" ]; do _ql=${_qr%%.*}; _qn="$_qn$(printf '%02x' ${#_ql})$(printf '%s' "$_ql" | b2h)"; [ "$_ql" = "$_qr" ] && _qr="" || _qr=${_qr#*.}; done
 	printf '<r 2><b 0x01000001000000000001%s0000010001000029100000000000%04x000c%04x><r 96>' "$_qn" 100 96
 }
 gen_stun() { printf '<b 0x000100182112a442><r 12><b 0x80220014><r 20>'; }
+gen_sip() {   # SIP OPTIONS over UDP (RFC 3261) with random branch/tag/Call-ID
+	printf '<b 0x4f5054494f4e53207369703a7062782e6578616d706c652e636f6d205349502f322e300d0a5669613a205349502f322e302f554450203139322e302e322e313a353036303b6272616e63683d7a39684734624b><rc 12><b 0x0d0a4d61782d466f7277617264733a2037300d0a546f3a203c7369703a7062782e6578616d706c652e636f6d3e0d0a46726f6d3a203c7369703a75406578616d706c652e636f6d3e3b7461673d><rc 8><b 0x0d0a43616c6c2d49443a20><rc 16><b 0x0d0a435365713a2031204f5054494f4e530d0a436f6e74656e742d4c656e6774683a20300d0a0d0a>'
+}
 case "${1:-quic}" in
-	dns) gen_dns ;;
+	dtls) gen_dtls ;;
+	dns)  gen_dns ;;
 	stun) gen_stun ;;
+	sip)  gen_sip ;;
 	*) _qo=$(gen_quic 2>/dev/null) && printf '%s' "$_qo" | grep -Eq "$MASK_RE" && printf '%s' "$_qo" || gen_dns ;;
 esac
 echo
