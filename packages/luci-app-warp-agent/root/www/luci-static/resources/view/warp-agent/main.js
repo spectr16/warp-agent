@@ -362,12 +362,18 @@ return view.extend({
 			}
 		};
 
+		// the version of the running daemon, filled in as soon as it answers
+		const verBox = E('span', { 'class': 'wg-muted' });
+		const showVersion = function(s) { if (s && s.version) verBox.textContent = ' v' + s.version; };
+		showVersion(lastState);
+
 		const refresh = function() {
 			uci.unload('warp-agent');
 			return Promise.all([
 				L.resolveDefault(callStatus(), {}),
 				uci.load('warp-agent')
 			]).then(function(res) {
+				showVersion(res[0]);
 				drawList(res[0]);
 			});
 		};
@@ -376,6 +382,7 @@ return view.extend({
 
 		poll.add(function() {
 			return L.resolveDefault(callStatus(), null).then(function(s) {
+				showVersion(s);
 				if (s) drawList(s);
 			});
 		}, 10);
@@ -384,7 +391,7 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('div', { 'class': 'wg-head-bar' }, [
-				E('h2', {}, 'WARP Agent'),
+				E('h2', {}, [ 'WARP Agent', verBox ]),
 				bLogs
 			]),
 			E('div', { 'class': 'cbi-section wg-section' }, [ listBox ])
