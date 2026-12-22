@@ -14,7 +14,7 @@ const E = function(tag, attr, data) {
 const callStatus   = rpc.declare({ object: 'warp-agent', method: 'status' });
 const callLogs     = rpc.declare({ object: 'warp-agent', method: 'logs' });
 const callLogLevel = rpc.declare({ object: 'warp-agent', method: 'log_level', params: [ 'verbose' ] });
-const callReg      = rpc.declare({ object: 'warp-agent', method: 'register',   params: [ 'name', 'awg', 'mask', 'i1', 'colo', 'zone', 'via', 'ipv6' ] });
+const callReg      = rpc.declare({ object: 'warp-agent', method: 'register',   params: [ 'name', 'awg', 'mask', 'i1', 'colo', 'zone', 'via', 'ipv6', 'api' ] });
 const CPS_RE = /^(<(b 0x([0-9a-fA-F]{2})+|r [1-9][0-9]{0,3}|rc [1-9][0-9]{0,3}|rd [1-9][0-9]{0,3}|c|t)>)+$/;
 const callAdd      = rpc.declare({ object: 'warp-agent', method: 'add',        params: [ 'name', 'colo' ] });
 const callDetach   = rpc.declare({ object: 'warp-agent', method: 'detach',     params: [ 'name' ] });
@@ -149,6 +149,10 @@ return view.extend({
 			viaOpts.push(E('option', { 'value': v.dev }, v.label || v.dev));
 		});
 		const inVia = E('select', { 'class': 'cbi-input-select' }, viaOpts);
+		const inApi = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': '' }, _('Cloudflare (direct)')),
+			E('option', { 'value': 'https://edge-client-api.vercel.app' }, _('Mirror: edge-client-api.vercel.app')),
+		]);
 		const inColo = E('input', { 'class': 'cbi-input-text', 'placeholder': 'ARN HEL' });
 		const inIpv6 = E('input', { 'type': 'checkbox' });
 		const inAwg = E('input', { 'type': 'checkbox', 'checked': st && st.awg_installed ? '' : null, 'disabled': st && st.awg_installed ? null : '' });
@@ -175,6 +179,7 @@ return view.extend({
 			row(_('Name'), inName, _('a-z, 0-9, _ (max 12)')),
 			row(_('Firewall zone'), inZone),
 			row(_('Register via'), inVia, _('Interface for API request if blocked.')),
+			row(_('Registration API'), inApi, _('Use the mirror if the official API is unreachable.')),
 			row(_('Target points'), inColo, _('IATA codes, optional.')),
 			row(_('IPv6'), inIpv6),
 			row(_('AmneziaWG'), inAwg, st && st.awg_installed ? null : _('Install kmod-amneziawg & amneziawg-tools.')),
@@ -207,7 +212,7 @@ return view.extend({
 				}
 				msg.replaceChildren(E('em', {}, _('Registering…')));
 				busy(bSubmit, true);
-				return callReg(n, inAwg.checked, inAwg.checked ? inMask.value : '', (inAwg.checked && inMask.value == 'custom') ? ci1 : '', inColo.value.trim(), inZone.value, inVia.value, inIpv6.checked)
+				return callReg(n, inAwg.checked, inAwg.checked ? inMask.value : '', (inAwg.checked && inMask.value == 'custom') ? ci1 : '', inColo.value.trim(), inZone.value, inVia.value, inIpv6.checked, inApi.value)
 					.then(function(r) {
 						if (!r || r.error) throw new Error((r && r.error) || _('No answer from the router'));
 						ui.hideModal();

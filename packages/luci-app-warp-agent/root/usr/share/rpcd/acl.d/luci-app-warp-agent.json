@@ -24,6 +24,7 @@
 					"unregister",
 					"proto",
 					"scan",
+					"tune",
 					"check",
 					"use",
 					"drop",

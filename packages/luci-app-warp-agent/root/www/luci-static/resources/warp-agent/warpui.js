@@ -11,6 +11,7 @@ const E = function(tag, attr, data) {
 
 const callPool  = rpc.declare({ object: 'warp-agent', method: 'pool',  params: [ 'name' ] });
 const callScan  = rpc.declare({ object: 'warp-agent', method: 'scan',  params: [ 'name' ] });
+const callTune  = rpc.declare({ object: 'warp-agent', method: 'tune',  params: [ 'name' ] });
 const callUse   = rpc.declare({ object: 'warp-agent', method: 'use',   params: [ 'name', 'endpoint' ] });
 const callDrop  = rpc.declare({ object: 'warp-agent', method: 'drop',  params: [ 'name', 'endpoint' ] });
 const callProto = rpc.declare({ object: 'warp-agent', method: 'proto', params: [ 'name', 'awg', 'mask', 'i1' ] });
@@ -96,6 +97,7 @@ return baseclass.extend({
 			}).catch(function(e) { status.replaceChildren(E('span', { 'class': 'wg-bad' }, e.message)); })
 				.finally(function() { busy(bScan, false); });
 		} }, _('Scan now'));
+		const bTune = x.awg ? E('button', { 'class': 'btn', 'click': function() { return act(bTune, callTune); } }, _('Tune Jc/Jmin/Jmax')) : '';
 		const act = function(btn, call, ep) {
 			busy(btn, true);
 			return call(x.name, ep).then(function(r) {
@@ -143,7 +145,7 @@ return baseclass.extend({
 			});
 		};
 		ui.showModal(_('Address pool of «%s»').format(x.label || x.name), [ body, status,
-			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': function() { closed = true; ui.hideModal(); if (onClose) onClose(); } }, _('Close')), ' ', bScan ]) ]);
+			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': function() { closed = true; ui.hideModal(); if (onClose) onClose(); } }, _('Close')), ' ', bTune, ' ', bScan ]) ]);
 		load().then(function(p) { if (p && (p.running || p.queued)) return watch(); });
 	},
 

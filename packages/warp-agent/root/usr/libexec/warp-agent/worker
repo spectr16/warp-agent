@@ -24,6 +24,7 @@ case 'register': {
 		zone: o.zone,
 		awg: o.awg == '1', mask: o.mask, i1: o.i1, via: o.via,
 		colo: o.colo, ipv6: o.ipv6 == '1',
+		api: o.api,
 	}));
 }
 case 'add': {
@@ -51,6 +52,7 @@ case 'pick': {
 	for (let i = 2; i < length(ARGV); i++) {
 		if (ARGV[i] == '--force') o.force = true;
 		else if (ARGV[i] == '--scan') o.scan = true;
+		else if (ARGV[i] == '--tune') o.tune = true;
 		else if (ARGV[i] == '--now') o.wait = 0;
 		else if (index(ARGV[i], 'use=') == 0) o.use = substr(ARGV[i], 4);
 		else if (index(ARGV[i], 'drop=') == 0) o.drop = substr(ARGV[i], 5);

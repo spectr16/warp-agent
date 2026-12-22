@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import { run, shq, log, vlog, RUN, valid_name } from 'warpagent.core';
 import * as P from 'warpagent.warppool';
+import * as J from 'warpagent.warpjunk';
 
 const SCAN_TABLE = 31999, SCAN_PREF = 90;
 const LOCK = RUN + '/warp-pick.lock';
@@ -109,13 +110,19 @@ function side_down(dev) {
 	run(sprintf('ip rule del oif %s lookup %d pref %d 2>/dev/null; ip route flush table %d 2>/dev/null; ip link del %s 2>/dev/null',
 		shq(dev), SCAN_TABLE, SCAN_PREF, SCAN_TABLE, shq(dev)));
 }
-function side_up(t) {
+function side_up(t, junk) {
 	const dev = scan_dev(t);
 	side_down(dev);
 	if (!t.addr) return { error: 'the WARP interface has no IPv4 address' };
 	const conf = run(sprintf('%s showconf %s', t.tool, shq(t.dev)));
 	if (conf.code != 0 || !match(conf.out, /PrivateKey/)) return { error: 'cannot read settings of ' + t.dev };
-	const lines = filter(split(conf.out, '\n'), (l) => !match(l, /^(ListenPort|Endpoint)[ \t]*=/));
+	let lines = filter(split(conf.out, '\n'), (l) => !match(l, /^(ListenPort|Endpoint)[ \t]*=/));
+	if (junk) {
+		lines = filter(lines, (l) => !match(l, /^(Jc|Jmin|Jmax)[ \t]*=/));
+		const at = index(lines, '[Interface]');
+		if (at < 0) return { error: 'unexpected settings of ' + t.dev };
+		splice(lines, at + 1, 0, 'Jc = ' + junk[0], 'Jmin = ' + junk[1], 'Jmax = ' + junk[2]);
+	}
 	const f = RUN + '/warp-scan.conf';
 	fs.writefile(f, '');
 	fs.chmod(f, 0600);
@@ -185,6 +192,84 @@ function scan(t, s, st, current, need, t_end, all) {
 	return res;
 }
 
+// --- junk (jc/jmin/jmax) auto-selection ---
+function junk_of(t) {
+	const c = cursor();
+	return [ int(c.get('network', t.iface, 'awg_jc') ?? 4),
+		int(c.get('network', t.iface, 'awg_jmin') ?? 40),
+		int(c.get('network', t.iface, 'awg_jmax') ?? 70) ];
+}
+
+// a block may be on the address rather than on the junk, so every set is tried on two of them
+function junk_endpoints(t, s, st) {
+	const out = [ { host: t.host, port: t.port } ];
+	const other = P.usable(st.entries, P.key(out[0]))[0];
+	if (other) push(out, { host: other.host, port: other.port });
+	else {
+		const port = filter(s.ports, (p) => p != t.port)[0];
+		if (port) push(out, { host: length(s.hosts) ? s.hosts[0] : t.host, port });
+	}
+	return out;
+}
+
+// one attempt on a fresh scanner tunnel (new source port, so an already blocked flow does not count)
+function junk_try(t, s, p, e) {
+	const up = side_up(t, p);
+	if (up.error) return { error: up.error };
+	let r;
+	try { r = try_one(t, up.dev, s, e.host, e.port, false); }
+	catch (x) { r = { error: '' + x }; }
+	side_down(up.dev);
+	return r;
+}
+
+// apply to the running interface without restarting the network
+function junk_apply(t, s, p, e) {
+	const c = cursor();
+	c.set('network', t.iface, 'awg_jc', '' + p[0]);
+	c.set('network', t.iface, 'awg_jmin', '' + p[1]);
+	c.set('network', t.iface, 'awg_jmax', '' + p[2]);
+	c.commit('network');
+	run(sprintf('awg set %s jc %d jmin %d jmax %d', shq(t.dev), p[0], p[1], p[2]));
+	// the old source port may be remembered by the filter
+	if (!c.get('network', t.iface, 'listen_port'))
+		run(sprintf('awg set %s listen-port %d', shq(t.dev), 20000 + rnd(40000)));
+	persist(t, e.host, e.port);
+	t.host = e.host; t.port = e.port;
+	set_endpoint(t, t.dev, e.host, e.port);
+	run(sprintf('ping -q -c 1 -W 2 -I %s %s', shq(t.dev), shq(s.ping)));
+}
+
+function autotune(t, s, pool, t_end) {
+	const res = { found: false, tried: 0 };
+	const st = J.load(t.name);
+	const current = junk_of(t);
+	const ends = junk_endpoints(t, s, pool);
+	for (let c in J.candidates(st, current)) {
+		if (time() >= t_end) break;
+		res.tried++;
+		for (let e in ends) {
+			let r = junk_try(t, s, c.p, e);
+			if (r.error) { res.error = r.error; J.save(t.name, st); return res; }
+			vlog('warp', sprintf('%s junk %s on %s -> %s', t.name, join('/', c.p), P.key(e), r.verdict));
+			if (r.verdict != 'pass' && r.verdict != 'filtered') continue;
+			// a single success can be luck: it has to repeat
+			r = junk_try(t, s, c.p, e);
+			if (r.verdict != 'pass' && r.verdict != 'filtered') continue;
+			J.worked(st, c.p);
+			J.save(t.name, st);
+			junk_apply(t, s, c.p, e);
+			log(sprintf('WARP %s: junk jc/jmin/jmax %s -> %s (endpoint %s, %d sets tried)', t.name, join('/', current), join('/', c.p), P.key(e), res.tried));
+			res.found = true; res.junk = c.p;
+			return res;
+		}
+		J.tried(st, c);
+	}
+	J.save(t.name, st);
+	log(sprintf('WARP %s: no working jc/jmin/jmax among %d sets, the next run goes on', t.name, res.tried));
+	return res;
+}
+
 function lock(wait) {
 	const until = time() + wait;
 	while (true) {
@@ -200,7 +285,7 @@ function unlock() { fs.rmdir(LOCK); }
 function tend_locked(t, s, opts) {
 	const name = t.name, now = time();
 	const st = P.load(name);
-	const current = sprintf('%s:%d', t.host, t.port);
+	let current = sprintf('%s:%d', t.host, t.port);
 	const out = { endpoint: current, moved: false, scanned: 0, added: 0, dropped: 0 };
 	const t_end = now + s.budget;
 
@@ -213,7 +298,23 @@ function tend_locked(t, s, opts) {
 		return out;
 	}
 
-	const cur = meta(t.dev, s);
+	let cur = meta(t.dev, s);
+
+	// junk selection: on request, or by itself when an AmneziaWG tunnel is dead
+	const auto = cursor().get('warp-agent', name, 'warp_auto_junk') != '0' && !opts.use
+		&& !cur.ok && handshake(t, t.dev) < now - 180;
+	if (t.tool == 'awg' && (opts.tune || auto)) {
+		// leave time for failover and scanning when run automatically
+		const jt = autotune(t, s, st, opts.tune ? t_end : now + int(s.budget * 0.6));
+		out.junk = jt.junk; out.junk_tried = jt.tried;
+		if (jt.error) out.note = jt.error;
+		else if (!jt.found) out.note = sprintf('no working jc/jmin/jmax among %d sets', jt.tried);
+		if (jt.found) {
+			current = out.endpoint = sprintf('%s:%d', t.host, t.port);
+			cur = meta(t.dev, s);
+		}
+	}
+	else if (opts.tune) out.note = 'jc/jmin/jmax need AmneziaWG';
 	out.colo = cur.colo; out.country = cur.country;
 	const fine = cur.ok && P.passes(s, cur.colo, cur.country);
 	const live = [];

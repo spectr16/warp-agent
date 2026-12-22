@@ -155,7 +155,7 @@ function warp_done(t, code) {
 		core.log(sprintf('WARP %s: no address answered - WARP seems unreachable, pool kept', t.name));
 		warp_outages[t.name] = (warp_outages[t.name] ?? 0) + 1;
 		const auto_i1 = cursor().get('warp-agent', t.name, 'warp_auto_i1') == '1';
-		if (auto_i1 && t.awg && warp_outages[t.name] >= 2) {
+		if (t.awg && auto_i1 && warp_outages[t.name] >= 2) {
 			warp_outages[t.name] = 0;
 			rotate_i1(t);
 		}
@@ -185,7 +185,7 @@ function warp_check() {
 			const wait = min(max(60, warp_back[t.name] ?? 0), every);
 			const live = warppick.live_of(t.name);
 			const hs = live ? warppick.handshake(live, t.device) : 0;
-			const stale_hs = (hs > 0 && time() - hs > 180);
+			const stale_hs = (time() - hs > 180);
 			const due = (time() - last >= every) || ((stale_hs || stalled) && time() - last >= wait);
 			if (!due) continue;
 			if (stalled) core.log(sprintf('WARP %s: TX active with zero RX, triggering check', t.name));
@@ -279,13 +279,18 @@ conn.publish('warp-agent', {
 			if (length(req.args.i1 ?? '')) push(argv, 'i1=' + req.args.i1);
 			if (length(req.args.colo ?? '')) push(argv, 'colo=' + req.args.colo);
 			if (length(req.args.zone ?? '')) push(argv, 'zone=' + req.args.zone);
+			if (length(req.args.api ?? '')) {
+				if (!match(req.args.api, /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?(\/[a-zA-Z0-9._~\/-]*)?$/))
+					return { error: 'invalid API URL' };
+				push(argv, 'api=' + req.args.api);
+			}
 			if (length(req.args.via ?? '')) {
 				if (!core.valid_dev(req.args.via)) return { error: 'invalid via interface' };
 				push(argv, 'via=' + req.args.via);
 			}
 			return cli_job(req, argv);
 		},
-		args: { ...S, name: '', awg: false, mask: '', i1: '', colo: '', zone: '', via: '', ipv6: false }
+		args: { ...S, name: '', awg: false, mask: '', i1: '', colo: '', zone: '', via: '', ipv6: false, api: '' }
 	},
 	add: {
 		call: (req) => {
@@ -325,6 +330,7 @@ conn.publish('warp-agent', {
 		args: { ...S, name: '', awg: false, mask: '', i1: '' }
 	},
 	scan:  { call: (req) => warp_ask(req, [ '--scan' ]), args: { ...S, name: '' } },
+	tune:  { call: (req) => warp_ask(req, [ '--tune' ]), args: { ...S, name: '' } },
 	check: { call: (req) => warp_ask(req, []), args: { ...S, name: '' } },
 	use:   { call: (req) => warppool.parse_key(req.args.endpoint) ? warp_ask(req, [ 'use=' + req.args.endpoint ]) : { error: 'not an address' }, args: { ...S, name: '', endpoint: '' } },
 	drop:  { call: (req) => warppool.parse_key(req.args.endpoint) ? warp_ask(req, [ 'drop=' + req.args.endpoint ]) : { error: 'not an address' }, args: { ...S, name: '', endpoint: '' } },

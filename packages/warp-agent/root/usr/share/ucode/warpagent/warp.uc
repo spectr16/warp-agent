@@ -6,6 +6,7 @@ import { cursor } from 'uci';
 import { run, shq, log, PERSIST, RUN, dev_up, lan_zones, list_tunnels, valid_name, valid_zone, valid_dev } from 'warpagent.core';
 
 export const API = 'https://api.cloudflareclient.com/v0a2158';
+export const MIRROR_API = 'https://edge-client-api.vercel.app';
 const UA = 'okhttp/3.12.1', CV = 'a-6.10-2158';
 export const WARP_PUB = 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=';
 const DIR = PERSIST + '/warp';
@@ -124,20 +125,33 @@ export function register(opts) {
 	const kp = keypair(tool);
 	if (!kp) return { error: tool + ' genkey failed (is ' + (opts.awg ? 'amneziawg-tools' : 'wireguard-tools') + ' installed?)' };
 
-	const api = opts.api ?? API;
+	let apis = [];
+	if (opts.api != null && length(opts.api)) {
+		const u = opts.api;
+		if (!match(u, /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?(\/[a-zA-Z0-9._~\/-]*)?$/))
+			return { error: 'invalid API URL' };
+		apis = match(u, /\/v0a[0-9]+$/) ? [ u ] : [ u + '/v0a2158', u ];
+	}
+	else {
+		apis = [ API, MIRROR_API + '/v0a2158', MIRROR_API ];
+	}
 	const body = tmpfile('warp.req', sprintf('%J', {
 		key: kp.pub, install_id: '', fcm_token: '', tos: iso_now(),
 		model: 'PC', serial_number: '', locale: 'en_US'
 	}));
-	const r = api_try(api + '/reg', sprintf("-X POST -H %s -H %s -H 'Content-Type: application/json' --data-binary @%s -o %s/warp.resp -w '%%{http_code}'",
-		shq('User-Agent: ' + UA), shq('CF-Client-Version: ' + CV), body, RUN), opts.via, null);
+	const args = sprintf("-X POST -H %s -H %s -H 'Content-Type: application/json' --data-binary @%s -o %s/warp.resp -w '%%{http_code}'",
+		shq('User-Agent: ' + UA), shq('CF-Client-Version: ' + CV), body, RUN);
+	let api = null, r = { code: '000' };
+	for (let a in apis) {
+		r = api_try(a + '/reg', args, opts.via, null);
+		if (r.dev || r.ip) log(sprintf('WARP %s: API reached %s%s', name, r.dev ? 'through ' + r.dev : 'directly', r.ip ? ' at ' + r.ip : ''));
+		if (substr(r.code ?? '', 0, 1) == '2') { api = a; break; }
+	}
 	fs.unlink(body);
-	if (r.error) return r;
-	if (r.dev || r.ip) log(sprintf('WARP %s: API reached %s%s', name, r.dev ? 'through ' + r.dev : 'directly', r.ip ? ' at ' + r.ip : ''));
+	if (!api) return { error: 'registration failed, HTTP ' + (r.code ?? '?') };
 
 	const resp_s = fs.readfile(RUN + '/warp.resp');
 	fs.unlink(RUN + '/warp.resp');
-	if (r.code != '200') return { error: 'registration failed, HTTP ' + r.code };
 	let j;
 	try { j = json(resp_s); } catch (e) { return { error: 'bad API answer' }; }
 	const peer = j?.config?.peers?.[0];
@@ -234,6 +248,7 @@ export function detach(name) {
 	c.delete('warp-agent', name);
 	c.commit('warp-agent');
 	fs.unlink(DIR + '/' + name + '.pool');
+	fs.unlink(DIR + '/' + name + '.junk');
 	fs.unlink(sprintf('%s/warp-%s.pool.json', RUN, name));
 	fs.unlink(sprintf('%s/warp-%s.colo', RUN, name));
 	fs.unlink(sprintf('%s/warp-pick-%s.json', RUN, name));
@@ -277,6 +292,7 @@ export function unregister(name) {
 	c.commit('firewall');
 	fs.unlink(f);
 	fs.unlink(DIR + '/' + name + '.pool');
+	fs.unlink(DIR + '/' + name + '.junk');
 	fs.unlink(sprintf('%s/warp-%s.pool.json', RUN, name));
 	fs.unlink(sprintf('%s/warp-%s.colo', RUN, name));
 	fs.unlink(sprintf('%s/warp-pick-%s.json', RUN, name));
