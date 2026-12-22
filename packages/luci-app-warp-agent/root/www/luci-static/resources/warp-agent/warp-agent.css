@@ -134,3 +134,4 @@ pre.wg-log {
 	border: 1px solid rgba(128, 128, 128, .3);
 	border-radius: 4px;
 }
+.wg-ver { margin-left: .5em; opacity: .65; font-size: .55em; font-weight: normal; }

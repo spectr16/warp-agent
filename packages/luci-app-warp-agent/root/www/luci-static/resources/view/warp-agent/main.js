@@ -363,8 +363,8 @@ return view.extend({
 		};
 
 		// the version of the running daemon, filled in as soon as it answers
-		const verBox = E('span', { 'class': 'wg-muted' });
-		const showVersion = function(s) { if (s && s.version) verBox.textContent = ' v' + s.version; };
+		const verBox = E('span', { 'class': 'wg-ver' });
+		const showVersion = function(s) { if (s && s.version) verBox.textContent = 'v' + s.version; };
 		showVersion(lastState);
 
 		const refresh = function() {
