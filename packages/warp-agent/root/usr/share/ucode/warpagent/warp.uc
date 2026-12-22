@@ -104,6 +104,52 @@ function api_try(url, args, via, skip_dev) {
 	return { code };
 }
 
+// Delete a registration at the API. Unlike registration, any answer but 2xx moves on to the next
+// address and route: a relay may refuse DELETE while another path takes it.
+function api_delete(reg, own_dev, t_end) {
+	const bases = [];
+	for (let b in [ reg.api ?? API, MIRROR_API + '/v0a2158', MIRROR_API, API ])
+		if (index(bases, b) < 0) push(bases, b);
+	const routes = [];
+	const add = (d) => { if (index(routes, d) < 0) push(routes, d); };
+	if (reg.via && dev_up(reg.via)) add(reg.via);
+	for (let d in api_routes(null)) if (d == null || d != own_dev) add(d);
+	// the tunnel being removed may be the only way out, so it is the last resort
+	if (own_dev && dev_up(own_dev)) add(own_dev);
+
+	const k = tmpfile('warp.curl', sprintf('header = "Authorization: Bearer %s"\n', reg.token));
+	const tries = [];
+	let ok = false;
+	for (let dev in routes) {
+		for (let b in bases) {
+			if (time() >= t_end) break;
+			const host = match(b, /^https:\/\/([^\/]+)/)?.[1];
+			const t = run(sprintf("curl -s --connect-timeout 5 -m 10 %s -X DELETE -K %s -H %s -H %s -o /dev/null -w '%%{http_code}' %s",
+				dev ? '--interface ' + shq(dev) : '', k, shq('User-Agent: ' + UA), shq('CF-Client-Version: ' + CV), shq(b + '/reg/' + reg.id)));
+			const code = trim(t.out);
+			push(tries, sprintf('%s%s %s: %s', host, substr(b, length('https://' + host)), dev ?? 'direct', code));
+			if (match(code, /^2[0-9][0-9]$/)) { ok = true; break; }
+		}
+		if (ok || time() >= t_end) break;
+	}
+	fs.unlink(k);
+	return { ok, tries };
+}
+
+// registrations that could not be deleted earlier keep their token and are retried
+function retry_pending(t_end) {
+	for (let f in (fs.lsdir(DIR) ?? [])) {
+		if (index(f, 'pending-') != 0 || time() >= t_end) continue;
+		let reg = null;
+		try { reg = json(fs.readfile(DIR + '/' + f)); } catch (e) { }
+		if (!match(reg?.id ?? '', RE_ID) || !match(reg?.token ?? '', RE_ID)) continue;
+		if (api_delete(reg, null, t_end).ok) {
+			fs.unlink(DIR + '/' + f);
+			log(sprintf('WARP %s: earlier registration is now deleted', reg.name ?? '?'));
+		}
+	}
+}
+
 export function register(opts) {
 	const name = opts.name;
 	if (!valid_name(name))
@@ -166,7 +212,7 @@ export function register(opts) {
 	fs.mkdir(PERSIST);
 	fs.mkdir(DIR);
 	const reg = tmpfile('warp.reg', sprintf('%.J\n', {
-		name, id: j.id, token: j.token, api, pub: kp.pub,
+		name, id: j.id, token: j.token, api, via: opts.via, pub: kp.pub,
 		peer: peer.public_key, v4, v6, endpoint: ep, at: time()
 	}));
 	run(sprintf('mv %s %s', reg, shq(DIR + '/' + name + '.json')));
@@ -267,13 +313,13 @@ export function unregister(name) {
 		reg = {};
 	}
 	let api_ok = false;
-	const c0 = cursor();
-	if (match(reg.id ?? '', RE_ID) && match(reg.token ?? '', RE_ID)) {
-		const k = tmpfile('warp.curl', sprintf('header = "Authorization: Bearer %s"\n', reg.token));
-		const r = api_try((reg.api ?? API) + '/reg/' + reg.id, sprintf("-X DELETE -K %s -H %s -H %s -o /dev/null -w '%%{http_code}'",
-			k, shq('User-Agent: ' + UA), shq('CF-Client-Version: ' + CV)), null, c0.get('network', name, 'device') ?? name);
-		api_ok = (substr(r.code ?? '', 0, 1) == '2');
-		fs.unlink(k);
+	const has_token = match(reg.id ?? '', RE_ID) && match(reg.token ?? '', RE_ID);
+	const t_end = time() + 40;
+	if (has_token) {
+		const c0 = cursor();
+		const r = api_delete(reg, c0.get('network', name, 'device') ?? name, t_end);
+		api_ok = r.ok;
+		if (!api_ok) log(sprintf('WARP %s: deregistration answers: %s', name, join('; ', r.tries)));
 	}
 	const c = cursor();
 	const iface = c.get('warp-agent', name, 'iface') ?? name;
@@ -290,14 +336,16 @@ export function unregister(name) {
 	c.commit('warp-agent');
 	c.commit('network');
 	c.commit('firewall');
-	fs.unlink(f);
+	if (has_token && !api_ok) fs.rename(f, sprintf('%s/pending-%s.json', DIR, reg.id));
+	else fs.unlink(f);
 	fs.unlink(DIR + '/' + name + '.pool');
 	fs.unlink(DIR + '/' + name + '.junk');
 	fs.unlink(sprintf('%s/warp-%s.pool.json', RUN, name));
 	fs.unlink(sprintf('%s/warp-%s.colo', RUN, name));
 	fs.unlink(sprintf('%s/warp-pick-%s.json', RUN, name));
 	run('/etc/init.d/network reload; fw4 -q reload 2>/dev/null || /etc/init.d/firewall reload 2>/dev/null');
-	log(sprintf('WARP %s removed (API deregistration: %s)', name, api_ok ? 'ok' : 'failed'));
+	log(sprintf('WARP %s removed (API deregistration: %s)', name, api_ok ? 'ok' : has_token ? 'failed, token kept for a retry' : 'no token'));
+	if (api_ok) retry_pending(t_end);
 	return { name, deregistered: api_ok };
 };
 
