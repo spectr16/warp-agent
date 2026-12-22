@@ -124,11 +124,21 @@ function api_delete(reg, own_dev, t_end) {
 		for (let b in bases) {
 			if (time() >= t_end) break;
 			const host = match(b, /^https:\/\/([^\/]+)/)?.[1];
-			const t = run(sprintf("curl -s --connect-timeout 5 -m 10 %s -X DELETE -K %s -H %s -H %s -o /dev/null -w '%%{http_code}' %s",
-				dev ? '--interface ' + shq(dev) : '', k, shq('User-Agent: ' + UA), shq('CF-Client-Version: ' + CV), shq(b + '/reg/' + reg.id)));
-			const code = trim(t.out);
-			push(tries, sprintf('%s%s %s: %s', host, substr(b, length('https://' + host)), dev ?? 'direct', code));
-			if (match(code, /^2[0-9][0-9]$/)) { ok = true; break; }
+			const cmd = sprintf("curl -s --connect-timeout 5 -m 10 %s -X DELETE -K %s -H %s -H %s -o /dev/null -w '%%{http_code}' %s",
+				dev ? '--interface ' + shq(dev) : '', k, shq('User-Agent: ' + UA), shq('CF-Client-Version: ' + CV), shq(b + '/reg/' + reg.id));
+			const note = (c) => push(tries, sprintf('%s %s: %s', replace(b, 'https://', ''), dev ?? 'direct', c));
+			let code = trim(run(cmd).out);
+			note(code);
+			// a relay can delete the registration and still fail to pass the empty 204 answer back
+			// (500): ask once more, "not found" then means it is gone
+			let again = false;
+			if (substr(code, 0, 1) == '5') {
+				code = trim(run(cmd).out);
+				note(code);
+				again = true;
+			}
+			// 404 counts only from Cloudflare itself or right after that 500: a relay path may not exist
+			if (match(code, /^2[0-9][0-9]$/) || (code == '404' && (b == API || again))) { ok = true; break; }
 		}
 		if (ok || time() >= t_end) break;
 	}
