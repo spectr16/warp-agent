@@ -187,7 +187,29 @@ export function save(name, st, force) {
 	return true;
 };
 
+// where wanted points were found before: the /24 and the port
+const HITS = 24;
+function hits_file(name) { return sprintf('%s/warp/%s.hits', PERSIST, name); }
+
+export function load_hits(name) {
+	let l = null;
+	try { l = json(fs.readfile(hits_file(name))); } catch (x) { }
+	return filter(type(l) == 'array' ? l : [], (h) => match(h?.net ?? '', /^[0-9]+\.[0-9]+\.[0-9]+$/) && int(h.port) > 0);
+};
+
+export function add_hit(name, r) {
+	const net = match(r.host, /^([0-9]+\.[0-9]+\.[0-9]+)\./)?.[1];
+	if (!net || !r.colo) return;
+	const old = load_hits(name);
+	if (old[0]?.net == net && old[0]?.port == r.port && old[0]?.colo == r.colo) return;
+	const rest = filter(old, (h) => h.net != net || h.port != r.port);
+	fs.mkdir(PERSIST);
+	fs.mkdir(PERSIST + '/warp');
+	fs.writefile(hits_file(name), sprintf('%J\n', slice([ { net, port: r.port, colo: r.colo, country: r.country }, ...rest ], 0, HITS)));
+};
+
 export function remove(name) {
+	fs.unlink(hits_file(name));
 	fs.unlink(run_file(name));
 	fs.unlink(flash_file(name));
 };

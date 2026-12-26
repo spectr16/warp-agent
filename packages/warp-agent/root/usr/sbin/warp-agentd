@@ -9,6 +9,7 @@ import { cursor } from 'uci';
 import * as core from 'warpagent.core';
 import * as warppick from 'warpagent.warppick';
 import * as warppool from 'warpagent.warppool';
+import { i1_profile } from 'warpagent.warp';
 
 const t0 = time();
 let job_busy = false;
@@ -55,6 +56,7 @@ function tunnel_status() {
 			enabled: t.enabled,
 			proto: t.proto,
 			i1: t.awg ? (c.get('network', t.iface, 'awg_i1') ?? '') : '',
+			i1_mask: t.awg ? i1_profile(c.get('network', t.iface, 'awg_i1')) : null,
 			awg: t.awg,
 			added: t.added,
 			up: t.up,

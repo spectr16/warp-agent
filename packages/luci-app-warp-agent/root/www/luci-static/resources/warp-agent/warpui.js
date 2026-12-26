@@ -173,7 +173,7 @@ return baseclass.extend({
 		const proto = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'wg', 'selected': isAwg ? null : '' }, 'WireGuard'),
 			E('option', { 'value': 'awg', 'selected': isAwg ? '' : null }, _('AmneziaWG (masking)')) ]);
-		const rawMask = (g('warp_i1_mask') || '').toLowerCase();
+		const rawMask = (g('warp_i1_mask') || x.i1_mask || '').toLowerCase();
 		const validMasks = [ 'quic', 'dtls', 'dns', 'stun', 'sip', 'custom' ];
 		const curMask = validMasks.indexOf(rawMask) >= 0 ? rawMask : 'quic';
 		const curI1 = (curMask == 'custom' && x.i1) ? x.i1 : '';
@@ -260,7 +260,7 @@ return baseclass.extend({
 				setn('warp_budget', budget, 20, 900, 1, _('Scan time, s'));
 				if (proto.value == 'awg' && mask.value == 'custom') {
 					const v = customI1.value.trim();
-					if (!v || !CPS_RE.test(v)) throw new Error(_('Invalid Custom I1 CPS syntax'));
+					if (v != curI1 && (!v || !CPS_RE.test(v))) throw new Error(_('Invalid Custom I1 CPS syntax'));
 				}
 			},
 			after: function() {

@@ -75,12 +75,12 @@ function set_endpoint(t, dev, host, port) {
 		t.tool, shq(dev), shq(t.pub), shq(host), port, shq(aips))).code == 0;
 }
 
-function try_one(t, dev, s, host, port, deep) {
+function try_one(t, dev, s, host, port, deep, wait) {
 	const t0 = time();
 	if (!set_endpoint(t, dev, host, port)) return { host, port, verdict: 'error' };
 	run(sprintf('ping -q -c 1 -W 1 -I %s %s >/dev/null 2>&1', shq(dev), shq(s.ping)));
 	let hs = 0;
-	for (let i = 0; i < 5 && hs < t0; i++) { hs = handshake(t, dev); if (hs < t0) system('sleep 1'); }
+	for (let i = 0; i < (wait ?? 5) && hs < t0; i++) { hs = handshake(t, dev); if (hs < t0) system('sleep 1'); }
 	if (hs < t0) return { host, port, verdict: 'none' };
 	const m = meta(dev, s);
 	if (!m.ok) return { host, port, verdict: 'hs' };
@@ -137,6 +137,8 @@ function side_up(t, junk) {
 	return { dev };
 }
 
+const SCAN_MAX = 600;
+
 function candidates(t, s, st, current, recheck, all) {
 	const out = [], seen = {};
 	const add = (h, p, src) => { const k = h + ':' + p; if (!seen[k] && k != current) { seen[k] = 1; push(out, { host: h, port: p, src }); } };
@@ -154,11 +156,16 @@ function candidates(t, s, st, current, recheck, all) {
 		return out;
 	}
 	if (t.host) for (let i = 0; i < length(ports) && i < 4; i++) add(t.host, ports[i], 'scan');
+	const host_in = (net) => sprintf('%s.%d', net, 1 + rnd(254));
+	// next to what gave a wanted point before
+	const hits = filter(P.load_hits(t.name), (h) => P.passes(s, h.colo, h.country));
+	for (let n = 0; n < 3; n++)
+		for (let h in hits) add(host_in(h.net), h.port, 'scan');
+	// then random addresses, far more than any time budget can take
 	const nets = [ ...P.NETS ];
 	for (let i = length(nets) - 1; i > 0; i--) { const j = rnd(i + 1); const x = nets[i]; nets[i] = nets[j]; nets[j] = x; }
-	for (let round = 0; round < 2; round++)
-		for (let i = 0; i < length(nets); i++)
-			add(sprintf('%s.%d', nets[i], 1 + rnd(254)), ports[(i + round) % length(ports)], 'scan');
+	for (let i = 0; i < SCAN_MAX; i++)
+		add(host_in(nets[i % length(nets)]), ports[(i + int(i / length(nets))) % length(ports)], 'scan');
 	return out;
 }
 
@@ -173,11 +180,13 @@ function scan(t, s, st, current, need, t_end, all) {
 			if (time() >= t_end) { res.out_of_time = true; break; }
 			const was = filter(st.entries, (x) => P.key(x) == P.key(c))[0];
 			if (!was && res.added >= need) continue;
-			const r = try_one(t, up.dev, s, c.host, c.port, true);
+			// a new address gets a short wait for the handshake, a known one the full wait
+			const r = try_one(t, up.dev, s, c.host, c.port, true, was ? null : 2);
 			r.src = c.src;
 			res.tried++;
 			push(res.results, { endpoint: P.key(r), verdict: r.verdict, colo: r.colo, country: r.country, ms: r.ms, loss: r.loss });
 			push(tries, r);
+			if (r.verdict == 'pass') P.add_hit(t.name, r);
 			if (r.verdict == 'pass' && !was) res.added++;
 			vlog('warp', sprintf('%s scan %s:%d -> %s %s%s', t.name, c.host, c.port, r.verdict, r.colo ?? '', r.ms != null ? sprintf(' %d ms %d%%', r.ms, r.loss) : ''));
 		}
@@ -350,7 +359,8 @@ function tend_locked(t, s, opts) {
 	else if (!fine || opts.force) {
 		let done = move_to(P.usable(st.entries, current), 'failover');
 		if (!done) {
-			const sc = scan(t, s, st, current, s.size, t_end);
+			// keep some of the budget for moving to what the scan finds
+			const sc = scan(t, s, st, current, s.size, t_end - min(20, int(s.budget / 4)));
 			out.scanned = sc.tried; out.added = sc.added; out.results = sc.results; out.scan_ran = true;
 			if (sc.error) out.note = sc.error;
 			if (sc.outage) out.outage = true;

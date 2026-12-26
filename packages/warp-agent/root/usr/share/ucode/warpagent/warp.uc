@@ -160,6 +160,21 @@ function retry_pending(t_end) {
 	}
 }
 
+// Which built-in profile an I1 packet belongs to, 'custom' for any other one. QUIC is new every
+// time, so it is told by its shape; the rest are fixed templates.
+let templates = null;
+export function i1_profile(i1) {
+	i1 = trim(i1 ?? '');
+	if (!length(i1)) return null;
+	if (match(i1, /^<b 0xc[0-9a-f]0000000108[0-9a-f]{16}0000[0-9a-f]+><r [0-9]+><b 0x[0-9a-f]+><r 16>$/)) return 'quic';
+	if (!templates) {
+		templates = {};
+		for (let m in I1_PROFILES)
+			if (m != 'quic') templates[trim(run('/usr/libexec/warp-agent/warp-i1 ' + m).out)] = m;
+	}
+	return templates[i1] ?? 'custom';
+};
+
 export function register(opts) {
 	const name = opts.name;
 	if (!valid_name(name))
@@ -305,6 +320,7 @@ export function detach(name) {
 	c.commit('warp-agent');
 	fs.unlink(DIR + '/' + name + '.pool');
 	fs.unlink(DIR + '/' + name + '.junk');
+	fs.unlink(DIR + '/' + name + '.hits');
 	fs.unlink(sprintf('%s/warp-%s.pool.json', RUN, name));
 	fs.unlink(sprintf('%s/warp-%s.colo', RUN, name));
 	fs.unlink(sprintf('%s/warp-pick-%s.json', RUN, name));
@@ -350,6 +366,7 @@ export function unregister(name) {
 	else fs.unlink(f);
 	fs.unlink(DIR + '/' + name + '.pool');
 	fs.unlink(DIR + '/' + name + '.junk');
+	fs.unlink(DIR + '/' + name + '.hits');
 	fs.unlink(sprintf('%s/warp-%s.pool.json', RUN, name));
 	fs.unlink(sprintf('%s/warp-%s.colo', RUN, name));
 	fs.unlink(sprintf('%s/warp-pick-%s.json', RUN, name));
